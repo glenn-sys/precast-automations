@@ -32,29 +32,13 @@
 - **Existing daily check email:** PB budget hours vs Reo Planner hours, matched / not matched.
 - **CONQA:** concrete testing and procurement.
 
-## Recommended option for the hours check (not decided)
+## Options for the hours check (nothing decided)
 - Three options were put to the client: Claude agent, Copilot, Power Automate.
-- Recommended: runs on **Power Automate** (included in Microsoft 365 business plans, standard connectors only).
-- An **Office Script** in Excel compares the two files line by line.
-- Alert by Outlook or Teams, listing only the mismatches.
-- Claude Pro helps build it and investigate mismatches. Copilot answers questions about the data.
-- Build flows under a company Microsoft account, not a personal login.
-- Avoid premium connectors, Dataverse and outside databases unless there's a clear reason.
-
-## Needed before any build (if this option is chosen)
-1. Both Excel files saved on SharePoint or OneDrive.
-2. Hours set up as Excel tables (Format as Table).
-3. The same job number in both files.
+- The aim is to find the single best approach. Don't stack several tools on one task.
+- Weigh each option on its own: what it needs, cost, reliability, how hard it is for the client to run.
 
 ## Open questions for the client
 - Copilot: paid Microsoft 365 Copilot licence, or free Copilot Chat?
 - Microsoft 365 plan name (admin centre → Billing → Your products).
 - Where the Reo Planner and Labour Tracker files are saved, and whether they share a job number.
 - Is Reo Planner vs Labour Tracker a new check, or does it replace the PB vs Reo Planner check?
-
-## Possible build order (not started)
-1. Tidy the tables and job number.
-2. Office Script.
-3. Power Automate flow.
-4. Alert.
-5. Test with the client.
