@@ -10,6 +10,7 @@
 - Systems map (Miro): https://miro.com/app/board/uXjVEEibnWY=/
 
 ## How to work with Glenn
+- Only use what was confirmed in this project. Don't pull in details from other Precast work (SiteDocs, drawing scanner, detailing sheets).
 - Short bullets, plain English. No jargon, no analogies. Say what a thing is and what it does.
 - One step at a time. Give the step, then wait for Glenn to say it's done or ask about it.
 - When giving code, give the whole file to replace. Never a snippet to paste into an existing file.
@@ -29,7 +30,6 @@
 - **BioTime:** clock in/out, project hours, sitework hours → Labour Tracker.
 - **Labour Tracker (Excel):** project labour. Takes hours from BioTime and the Reo Planner. Sends hours to payroll and to Excel dashboards (budget vs actual).
 - **Reo Planner (Excel):** cut and bend, fix. Tables for Chip (mould builders), Pro (production), Fin (finishing), Yard and Siteworks.
-- **Existing daily check email:** PB budget hours vs Reo Planner hours, matched / not matched.
 - **CONQA:** concrete testing and procurement.
 
 ## Options for the hours check (nothing decided)
@@ -41,4 +41,3 @@
 - Copilot: paid Microsoft 365 Copilot licence, or free Copilot Chat?
 - Microsoft 365 plan name (admin centre → Billing → Your products).
 - Where the Reo Planner and Labour Tracker files are saved, and whether they share a job number.
-- Is Reo Planner vs Labour Tracker a new check, or does it replace the PB vs Reo Planner check?
