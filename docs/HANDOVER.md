@@ -1,6 +1,6 @@
 # Handover
 
-Last updated: 11 Dec 2026.
+Last updated: 12 Dec 2026.
 
 **For a new chat:** read this and `CLAUDE.md`, then wait for Glenn's instruction. Don't start any task on your own.
 
@@ -25,6 +25,16 @@ The copies in this repo's `docs/` folder were taken on 11 Dec 2026. If they diff
 - Exact New Zealand North prices, from Azure's pricing calculator.
 - Paul to agree that Emerson uses the new screen in place of the Reo workbook during the trial.
 - Current copies of both workbooks, to map the Reo board columns that aren't mapped yet and the Production Board job budget table (row 171 down).
+
+## Budget checker: going live (12 Dec 2026)
+- Paul wants the end-of-day budget check as a daily table by panel, cumulative through the week. Design: `budget-check-email-design.md`.
+- Glenn is building it on the live Reo Digital Planning Board and Production Board (read only).
+- Build steps:
+  1. Create the **Budget Check Log** workbook (tab `Log`, headers in the design doc) in the test folder. **Next step.**
+  2. New script: write each day's results into the log.
+  3. Update Script 2 to read the log and produce the new email.
+  4. Add the log step to the Power Automate flow, point it at the live workbooks, send to Glenn first.
+  5. Switch the email to Paul once a few days' numbers check out.
 
 ## What already works
 - The Power Automate budget check pilot: flow "Reo Budget Check – Pilot".
