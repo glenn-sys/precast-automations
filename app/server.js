@@ -2,6 +2,7 @@
 // Pages:
 //   /       status page (database check + counts)
 //   /load   load the history files (production_items.csv, reo_plan_entries.csv, sync_issues.csv)
+//   /planner  Reo Planner week screen (pass 1: view only). /planner?week=YYYY-MM-DD
 // The app reaches the database with its own Azure identity (no password).
 const http = require('http');
 const sql = require('mssql');
@@ -27,12 +28,12 @@ function esc(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-function page(title, body) {
+function page(title, body, wide) {
   return '<!DOCTYPE html><html><head><meta charset="utf-8"><title>' + esc(title) + '</title>' +
-    '<style>body{font-family:Segoe UI,Arial,sans-serif;padding:32px;color:#222;max-width:900px}' +
+    '<style>body{font-family:Segoe UI,Arial,sans-serif;padding:32px;color:#222;' + (wide ? '' : 'max-width:900px') + '}' +
     'a{color:#1f4e79}table{border-collapse:collapse}td,th{padding:4px 10px;border-bottom:1px solid #ddd;text-align:left}' +
     '.ok{color:#2e7d32}.bad{color:#c00000}button{padding:8px 16px;font-size:15px}</style></head><body>' +
-    '<p><a href="/">Status</a> · <a href="/load">Load data</a></p>' + body + '</body></html>';
+    '<p><a href="/">Status</a> · <a href="/planner">Reo Planner</a> · <a href="/load">Load data</a></p>' + body + '</body></html>';
 }
 
 function parseCsv(text) {
@@ -72,6 +73,24 @@ function parseCsv(text) {
   });
 }
 
+function isoDate(d) {
+  return d ? new Date(d).toISOString().slice(0, 10) : '';
+}
+
+function fmtNum(v) {
+  if (v === null || v === undefined) return '';
+  const n = Number(v);
+  return String(Math.round(n * 100) / 100);
+}
+
+function fmtTime(t) {
+  if (!t) return '';
+  const d = new Date(t);
+  const h = d.getUTCHours();
+  const m = d.getUTCMinutes();
+  return h + ':' + (m < 10 ? '0' : '') + m;
+}
+
 function num(v) {
   if (v === undefined || v === null || String(v).trim() === '') return null;
   const n = Number(v);
@@ -106,6 +125,23 @@ async function getStatus() {
     ' (SELECT MIN(cast_date) FROM production_items) AS first_cast,' +
     ' (SELECT MAX(cast_date) FROM production_items) AS last_cast');
   return r.recordset[0];
+}
+
+async function getPlannerWeeks() {
+  const pool = await getPool();
+  const r = await pool.request().query('SELECT DISTINCT week_monday FROM reo_plan_entries ORDER BY week_monday');
+  return r.recordset.map(function (x) { return isoDate(x.week_monday); });
+}
+
+async function getPlannerWeek(weekMonday) {
+  const pool = await getPool();
+  const r = await pool.request()
+    .input('w', sql.Date, new Date(weekMonday))
+    .query('SELECT e.id, e.work_date, e.team_id, e.ref, e.start_time, e.budget_hours, e.est_hours,' +
+      ' e.actual_hours, e.rework_hours, e.reo_kg FROM reo_plan_entries e WHERE e.week_monday = @w' +
+      ' ORDER BY e.work_date, e.team_id, e.start_time, e.id');
+  const t = await pool.request().query('SELECT id, name FROM reo_teams ORDER BY id');
+  return { teams: t.recordset, entries: r.recordset };
 }
 
 async function loadHistory(files, who) {
@@ -242,6 +278,127 @@ async function statusPage() {
   }
 }
 
+const COLS = [
+  { key: 'budget_hours', label: 'Budget' },
+  { key: 'est_hours', label: 'Est' },
+  { key: 'actual_hours', label: 'Actual' },
+  { key: 'rework_hours', label: 'Rework' },
+  { key: 'reo_kg', label: 'KG' }
+];
+const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+async function plannerPage(query) {
+  const weeks = await getPlannerWeeks();
+  if (weeks.length === 0) return page('Reo Planner', '<h1>Reo Planner</h1><p>No weeks loaded yet.</p>');
+  let week = (query.get('week') || '').trim();
+  if (weeks.indexOf(week) < 0) week = weeks[weeks.length - 1];
+  const idx = weeks.indexOf(week);
+  const data = await getPlannerWeek(week);
+  const teams = data.teams;
+
+  // Group entries: day (0-6) -> team id -> list
+  const days = {};
+  data.entries.forEach(function (e) {
+    const d = Math.round((new Date(e.work_date) - new Date(week)) / 86400000);
+    if (!days[d]) days[d] = {};
+    if (!days[d][e.team_id]) days[d][e.team_id] = [];
+    days[d][e.team_id].push(e);
+  });
+
+  function sumOf(list, key) {
+    let t = 0; let any = false;
+    list.forEach(function (e) { if (e[key] !== null && e[key] !== undefined) { t += Number(e[key]); any = true; } });
+    return any ? t : null;
+  }
+
+  // Header
+  let head1 = '<tr><th class="day" rowspan="2">Day</th>';
+  let head2 = '<tr>';
+  teams.forEach(function (t) {
+    head1 += '<th class="team" colspan="' + (COLS.length + 1) + '">' + esc(t.name) + '</th>';
+    head2 += '<th class="tb">Ref</th>';
+    COLS.forEach(function (c) { head2 += '<th class="n">' + c.label + '</th>'; });
+  });
+  head1 += '</tr>'; head2 += '</tr>';
+
+  // Week totals row
+  let weekRow = '<tr class="wk"><td class="day">Week total</td>';
+  teams.forEach(function (t) {
+    const list = data.entries.filter(function (e) { return e.team_id === t.id; });
+    weekRow += '<td class="tb"></td>';
+    COLS.forEach(function (c) { weekRow += '<td class="n">' + fmtNum(sumOf(list, c.key)) + '</td>'; });
+  });
+  weekRow += '</tr>';
+
+  // Day blocks
+  let body = '';
+  for (let d = 0; d < 7; d++) {
+    if (d === 6 && !days[6]) continue;
+    const byTeam = days[d] || {};
+    let rows = 1;
+    teams.forEach(function (t) { if (byTeam[t.id] && byTeam[t.id].length > rows) rows = byTeam[t.id].length; });
+    const date = new Date(new Date(week).getTime() + d * 86400000);
+    const label = DAY_NAMES[d] + ' ' + date.getUTCDate() + '/' + (date.getUTCMonth() + 1);
+    for (let r = 0; r < rows; r++) {
+      body += '<tr' + (r === 0 ? ' class="first"' : '') + '>';
+      if (r === 0) body += '<td class="day" rowspan="' + (rows + 1) + '">' + label + '</td>';
+      teams.forEach(function (t) {
+        const e = (byTeam[t.id] || [])[r];
+        if (!e) {
+          body += '<td class="tb"></td>';
+          COLS.forEach(function () { body += '<td class="n"></td>'; });
+          return;
+        }
+        const time = fmtTime(e.start_time);
+        body += '<td class="tb">' + (time ? '<span class="tm">' + time + '</span> ' : '') + esc(e.ref || '') + '</td>';
+        COLS.forEach(function (c) { body += '<td class="n">' + fmtNum(e[c.key]) + '</td>'; });
+      });
+      body += '</tr>';
+    }
+    // Day total row
+    body += '<tr class="tot">';
+    teams.forEach(function (t) {
+      const list = byTeam[t.id] || [];
+      body += '<td class="tb">Total</td>';
+      COLS.forEach(function (c) { body += '<td class="n">' + fmtNum(sumOf(list, c.key)) + '</td>'; });
+    });
+    body += '</tr>';
+  }
+
+  // Week picker
+  let opts = '';
+  weeks.forEach(function (w) {
+    const dt = new Date(w);
+    opts += '<option value="' + w + '"' + (w === week ? ' selected' : '') + '>Week of ' +
+      dt.getUTCDate() + '/' + (dt.getUTCMonth() + 1) + '/' + dt.getUTCFullYear() + '</option>';
+  });
+  const prev = idx > 0 ? '<a href="/planner?week=' + weeks[idx - 1] + '">&larr; Previous</a>' : '<span class="off">&larr; Previous</span>';
+  const next = idx < weeks.length - 1 ? '<a href="/planner?week=' + weeks[idx + 1] + '">Next &rarr;</a>' : '<span class="off">Next &rarr;</span>';
+
+  const css = '<style>' +
+    '.bar{display:flex;gap:16px;align-items:center;margin-bottom:12px}.bar select{font-size:15px;padding:4px}.off{color:#aaa}' +
+    '.wrap{overflow-x:auto;border:1px solid #ccc}' +
+    'table.pl{border-collapse:collapse;font-size:12px;white-space:nowrap}' +
+    'table.pl th,table.pl td{border:1px solid #e2e2e2;padding:3px 6px}' +
+    'table.pl th{background:#1f4e79;color:#fff;font-weight:600;text-align:center}' +
+    'table.pl th.team{border-left:3px solid #fff}' +
+    'table.pl .tb{border-left:3px solid #1f4e79;min-width:110px}' +
+    'table.pl .n{text-align:right;min-width:42px}' +
+    'table.pl .day{position:sticky;left:0;background:#f3f6fa;font-weight:600;min-width:80px;z-index:1}' +
+    'table.pl th.day{background:#1f4e79}' +
+    'table.pl tr.first td{border-top:2px solid #1f4e79}' +
+    'table.pl tr.tot td{background:#eef3f8;font-weight:600}' +
+    'table.pl tr.wk td{background:#fff4d6;font-weight:700}' +
+    '.tm{color:#777}' +
+    '</style>';
+
+  return page('Reo Planner', css + '<h1>Reo Planner</h1>' +
+    '<div class="bar">' + prev +
+    '<select onchange="location.href=\'/planner?week=\'+this.value">' + opts + '</select>' + next +
+    '<span>' + data.entries.length + ' entries this week</span></div>' +
+    '<div class="wrap"><table class="pl"><thead>' + head1 + head2 + '</thead><tbody>' + weekRow + body + '</tbody></table></div>', true);
+}
+
 function loadPage() {
   return page('Load data', '<h1>Load history</h1>' +
     '<p>Choose the three files: <b>production_items.csv</b>, <b>reo_plan_entries.csv</b> and <b>sync_issues.csv</b>. ' +
@@ -264,6 +421,7 @@ function loadPage() {
 
 http.createServer(async function (req, res) {
   const url = req.url.split('?')[0];
+  const query = new URLSearchParams(req.url.split('?')[1] || '');
   const who = req.headers['x-ms-client-principal-name'] || 'Glenn (demo)';
   try {
     if (req.method === 'POST' && url === '/load') {
@@ -276,6 +434,7 @@ http.createServer(async function (req, res) {
     let html;
     if (url === '/load') html = loadPage();
     else if (url === '/') html = await statusPage();
+    else if (url === '/planner') html = await plannerPage(query);
     else { res.writeHead(404); res.end('Not found'); return; }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(html);
