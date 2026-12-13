@@ -215,7 +215,7 @@
     var dept = deptOf(S.team);
     if (sel === 'noref') {
       box.innerHTML = '<div class="sel"><div><div style="font-size:12px;color:#4B5563">New entry</div>' +
-        '<div style="font-size:18px;font-weight:700">No Ref yet</div></div>' +
+        '<div style="font-size:18px;font-weight:600">No Ref yet</div></div>' +
         '<div class="note n-amber">This will be flagged until it has a Ref from the Production Board.</div>' +
         fieldsHtml('n_', { budget: '' }) +
         '<div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" id="addBtn">Add to ' + esc(target) + '</button><button class="btn2" id="cancelSel">Cancel</button></div></div>';
@@ -230,10 +230,10 @@
     box.innerHTML = '<div class="sel">' +
       '<div style="display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start">' +
       '  <div style="flex:1 1 220px"><div style="font-size:12px;color:#4B5563">Selected</div>' +
-      '  <div style="font-size:18px;font-weight:700">' + esc(sel.ref) + ' <span style="font-weight:500;color:#4B5563">· job ' + esc(sel.job) + '</span></div>' +
+      '  <div style="font-size:18px;font-weight:600">' + esc(sel.ref) + ' <span style="font-weight:500;color:#4B5563">· job ' + esc(sel.job) + '</span></div>' +
       '  <div style="font-size:13px;color:#4B5563">Cast ' + castLabel(sel.cast) + (sel.kg ? ' · ' + sel.kg + ' kg reo' : '') + '</div></div>' +
       '  <div><div style="font-size:12px;color:#4B5563">Production Board budget (' + dept + ')</div>' +
-      '  <div style="font-size:22px;font-weight:700;color:#1F4E79">' + sel.hrs + ' hrs</div></div>' +
+      '  <div style="font-size:22px;font-weight:700;color:#253C5A">' + sel.hrs + ' hrs</div></div>' +
       '</div>' +
       (others.length ? '<div class="note n-grey">Already planned this week: ' + esc(where) + '. Budget below is what\'s left.</div>' : '') +
       (sel.outside ? '<div class="note n-amber">Cast date is outside this week ±1. Check it\'s the right panel.</div>' : '') +
