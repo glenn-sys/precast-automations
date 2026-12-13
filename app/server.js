@@ -167,23 +167,31 @@ async function loadHistory(files, who) {
     });
     await new sql.Request(tx).bulk(pi);
 
-    // Reo Planner history
+    // Reo Planner history: Budget, Est, Actual, Rework hours and KG per entry
     const pe = new sql.Table('reo_plan_entries');
     pe.columns.add('week_monday', sql.Date, { nullable: false });
     pe.columns.add('work_date', sql.Date, { nullable: false });
     pe.columns.add('team_id', sql.Int, { nullable: false });
     pe.columns.add('ref', sql.NVarChar(100), { nullable: true });
-    pe.columns.add('budget_hours', sql.Decimal(8, 2), { nullable: false });
+    pe.columns.add('budget_hours', sql.Decimal(8, 2), { nullable: true });
     pe.columns.add('source', sql.NVarChar(20), { nullable: false });
     pe.columns.add('source_cell', sql.NVarChar(40), { nullable: true });
     pe.columns.add('created_by', sql.NVarChar(200), { nullable: true });
+    pe.columns.add('start_time', sql.Time(0), { nullable: true });
+    pe.columns.add('est_hours', sql.Decimal(8, 2), { nullable: true });
+    pe.columns.add('actual_hours', sql.Decimal(8, 2), { nullable: true });
+    pe.columns.add('rework_hours', sql.Decimal(8, 2), { nullable: true });
+    pe.columns.add('reo_kg', sql.Decimal(12, 2), { nullable: true });
     let skipped = 0;
     entries.forEach(function (e) {
       const team = TEAM_IDS[e.team];
-      const hrs = num(e.budget_hours);
-      if (!team || hrs === null) { skipped++; return; }
+      if (!team) { skipped++; return; }
+      let start = null;
+      const t = String(e.start_time || '').split(':');
+      if (t.length === 2) start = new Date(Date.UTC(1970, 0, 1, Number(t[0]), Number(t[1])));
       pe.rows.add(new Date(e.week_monday), new Date(e.work_date), team, e.ref === '' ? null : e.ref,
-        hrs, 'history', e.source_cell, who);
+        num(e.budget_hours), 'history', e.source_cell, who, start,
+        num(e.est_hours), num(e.actual_hours), num(e.rework_hours), num(e.reo_kg));
     });
     await new sql.Request(tx).bulk(pe);
 
