@@ -1,0 +1,38 @@
+name: Deploy Reo Planner demo
+
+on:
+  push:
+    branches: [main]
+    paths: ['app/**']
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install app packages
+        working-directory: app
+        run: npm install --omit=dev
+
+      - name: Sign in to Azure
+        uses: azure/login@v2
+        with:
+          client-id: 6d318a53-0eb2-4119-b3fe-6603425c0497
+          tenant-id: 1952a943-42cf-4ced-bc6d-0aba5682af09
+          subscription-id: 8df5b686-009c-4b3e-bc06-24fef3080de7
+
+      - name: Deploy to the web app
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: precast-reo-demo
+          package: app
