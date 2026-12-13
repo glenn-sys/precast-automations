@@ -1,6 +1,7 @@
 # Precast HQ: connected system
 
 ## Start here
+- **Demo build (Dec 2026): read `DEMO-RULES.md` first.** It's a working prototype for Glenn to show Paul. Keep it simple and never ask for admin approvals.
 - Read `docs/HANDOVER.md` first. It has where things stand and what's next.
 - Then wait for Glenn's instruction. Don't start building, drafting or emailing on your own.
 
