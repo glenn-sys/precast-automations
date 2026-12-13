@@ -2,11 +2,13 @@
 // Pages:
 //   /          Plan screen (Emerson): pick day, team and panel; budget comes from the Production Board
 //   /week      Week view: whole week, all teams side by side, flags shown
+//   /budget    Budget view (Paul): every panel in a week, planned vs Production Board budget, by job, Export to Excel
 //   /status    Database check + counts
 //   /load      Load the history files (production_items.csv, reo_plan_entries.csv, sync_issues.csv)
 // API (the screens use these; the AI agent can use the same named functions later):
 //   GET    /api/plan?week=YYYY-MM-DD           week entries + budget checks
 //   GET    /api/search?week=&team=&q=          Production Board panels to pick from
+//   GET    /api/budget?week=&day=&dept=&show=  budget view (same data as /budget; /budget/export gives the Excel file)
 //   POST   /api/entries                        add an entry
 //   PUT    /api/entries/:id                    change an entry
 //   DELETE /api/entries/:id                    remove an entry
@@ -355,6 +357,153 @@ async function searchBoard(week, teamId, q) {
   return { dept: dept, outside: outside, results: out };
 }
 
+// ---------- Paul's budget view ----------
+const STATUS_ORDER = { notfound: 0, noref: 1, over: 2, under: 3, match: 4 };
+const PROBLEMS = ['over', 'notfound', 'noref'];
+const SHOW_OPTIONS = [
+  ['all', 'All panels'], ['problems', 'Problems only (over, not on board, no Ref)'], ['over', 'Over budget'],
+  ['under', 'Under budget'], ['notfound', 'Not on the Production Board'], ['noref', 'No Ref yet'], ['match', 'Matches budget']
+];
+
+function cleanBudgetFilters(f) {
+  f = f || {};
+  const day = f.day === undefined || f.day === null || String(f.day) === '' || String(f.day) === 'all' ? null : Number(f.day);
+  const dept = f.dept === 'FIX' || f.dept === 'C&B' ? f.dept : 'all';
+  const show = SHOW_OPTIONS.some(function (o) { return o[0] === f.show; }) ? f.show : 'all';
+  return { day: day >= 0 && day <= 6 ? day : null, dept: dept, show: show };
+}
+
+// Every panel planned in a week: planned hours vs the Production Board budget, plus totals by job.
+async function getBudgetView(week, filters) {
+  const f = cleanBudgetFilters(filters);
+  const plan = await getPlan(week);
+  week = plan.week;
+  const teamName = {};
+  plan.teams.forEach(function (t) { teamName[t.id] = t.name; });
+  const rows = [];
+  Object.keys(plan.checks).forEach(function (k) {
+    const g = plan.checks[k];
+    if (f.dept !== 'all' && g.dept !== f.dept) return;
+    if (f.show === 'problems' && PROBLEMS.indexOf(g.status) < 0) return;
+    if (f.show !== 'all' && f.show !== 'problems' && g.status !== f.show) return;
+    const where = g.where.slice().sort(function (a, b) { return a.day - b.day || a.team_id - b.team_id; });
+    if (f.day !== null && !where.some(function (w) { return w.day === f.day; })) return;
+    const days = [];
+    const teams = [];
+    let dayHrs = 0;
+    where.forEach(function (w) {
+      if (days.indexOf(DAY_NAMES[w.day]) < 0) days.push(DAY_NAMES[w.day]);
+      if (teams.indexOf(teamName[w.team_id]) < 0) teams.push(teamName[w.team_id]);
+      if (w.day === f.day) dayHrs += Number(w.budget) || 0;
+    });
+    rows.push({
+      ref: g.ref, job: g.job || '', cast: g.cast || '', outside: !!g.outside, dept: g.dept,
+      days: days, teams: teams, planned: g.planned, dayHrs: f.day === null ? null : r2(dayHrs),
+      board: g.board, diff: g.diff, status: g.status, label: g.label,
+      first: { id: where[0].id, day: where[0].day, team_id: where[0].team_id }
+    });
+  });
+  rows.sort(function (a, b) {
+    return STATUS_ORDER[a.status] - STATUS_ORDER[b.status] ||
+      Math.abs(b.diff || 0) - Math.abs(a.diff || 0) || refKey(a.ref).localeCompare(refKey(b.ref));
+  });
+
+  const totals = { panels: rows.length, planned: 0, board: 0, diff: 0, counts: { match: 0, over: 0, under: 0, notfound: 0, noref: 0 } };
+  const jobs = {};
+  rows.forEach(function (r) {
+    totals.planned += r.planned;
+    totals.counts[r.status]++;
+    if (r.board !== null) { totals.board += r.board; totals.diff += r.diff; }
+    const jk = r.job || '';
+    if (!jobs[jk]) jobs[jk] = { job: jk, panels: 0, planned: 0, board: 0, diff: 0, problems: 0, unchecked: 0 };
+    const j = jobs[jk];
+    j.panels++;
+    j.planned += r.planned;
+    if (r.board !== null) { j.board += r.board; j.diff += r.diff; } else { j.unchecked += r.planned; }
+    if (PROBLEMS.indexOf(r.status) >= 0) j.problems++;
+  });
+  totals.planned = r2(totals.planned); totals.board = r2(totals.board); totals.diff = r2(totals.diff);
+  const byJob = Object.keys(jobs).map(function (k) {
+    const j = jobs[k];
+    j.planned = r2(j.planned); j.board = r2(j.board); j.diff = r2(j.diff); j.unchecked = r2(j.unchecked);
+    return j;
+  });
+  byJob.sort(function (a, b) {
+    if (a.job === '' || b.job === '') return a.job === '' ? 1 : -1;
+    return a.job.localeCompare(b.job, undefined, { numeric: true });
+  });
+  return { week: week, weeks: plan.weeks, filters: f, rows: rows, totals: totals, byJob: byJob, weekCounts: plan.counts, rules: RULES };
+}
+
+function weekLabel(w) {
+  const dt = new Date(w);
+  return dt.getUTCDate() + '/' + (dt.getUTCMonth() + 1) + '/' + dt.getUTCFullYear();
+}
+
+function castLabel(iso) {
+  if (!iso) return '';
+  const dt = new Date(iso);
+  return DAY_NAMES[(dt.getUTCDay() + 6) % 7] + ' ' + dt.getUTCDate() + '/' + (dt.getUTCMonth() + 1);
+}
+
+function signed(n) {
+  if (n === null || n === undefined) return '';
+  return (n > 0 ? '+' : '') + r2(n);
+}
+
+// Excel file of the budget view: one sheet of panels, one by job.
+async function budgetWorkbook(view) {
+  const ExcelJS = require('exceljs');
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Reo Planner demo';
+  const f = view.filters;
+  const filterNote = 'Week of ' + weekLabel(view.week) +
+    ' · Day: ' + (f.day === null ? 'all' : DAY_NAMES[f.day] + ' ' + castLabel(addDays(view.week, f.day)).split(' ')[1]) +
+    ' · Dept: ' + (f.dept === 'all' ? 'Fix and C&B' : f.dept) +
+    ' · Showing: ' + SHOW_OPTIONS.filter(function (o) { return o[0] === f.show; })[0][1];
+  const fills = { over: 'FFFEE2E2', notfound: 'FFFEE2E2', under: 'FFFEF3C7', noref: 'FFFEF3C7', match: 'FFDCFCE7' };
+
+  function sheet(name, title, headers, widths) {
+    const ws = wb.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 3 }] });
+    ws.getCell('A1').value = title;
+    ws.getCell('A1').font = { bold: true, size: 14, color: { argb: 'FF253C5A' } };
+    ws.getCell('A2').value = filterNote;
+    ws.getCell('A2').font = { italic: true, color: { argb: 'FF4B5563' } };
+    const h = ws.getRow(3);
+    headers.forEach(function (t, i) {
+      const c = h.getCell(i + 1);
+      c.value = t;
+      c.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+      c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF253C5A' } };
+      ws.getColumn(i + 1).width = widths[i];
+    });
+    return ws;
+  }
+
+  const p = sheet('Panels', 'Reo budget view: panels', ['Ref', 'Job', 'Cast date', 'Dept', 'Days planned', 'Teams', 'Planned hrs',
+    'Production Board hrs', 'Difference', 'Status'].concat(f.day === null ? [] : ['Hrs that day']),
+  [16, 10, 12, 7, 18, 22, 12, 20, 12, 28, 12]);
+  view.rows.forEach(function (r) {
+    const row = p.addRow([r.ref || '(no Ref)', r.job, r.cast ? new Date(r.cast) : '', r.dept, r.days.join(', '), r.teams.join(', '),
+      r.planned, r.board, r.diff, r.label + (r.outside ? ' (cast date outside ±1 week)' : '')].concat(f.day === null ? [] : [r.dayHrs]));
+    row.getCell(3).numFmt = 'd/m/yyyy';
+    row.getCell(10).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: fills[r.status] } };
+  });
+  const pt = p.addRow(['Total', '', '', '', '', '', view.totals.planned, view.totals.board, view.totals.diff, view.totals.panels + ' panels']);
+  pt.font = { bold: true };
+
+  const j = sheet('By job', 'Reo budget view: by job', ['Job', 'Panels', 'Planned hrs', 'Production Board hrs', 'Difference',
+    'Problems', 'Planned hrs not checked'], [26, 9, 12, 20, 12, 10, 22]);
+  view.byJob.forEach(function (x) {
+    const row = j.addRow([x.job || 'Not on board / no Ref', x.panels, x.planned, x.job ? x.board : null, x.job ? x.diff : null, x.problems, x.unchecked]);
+    if (x.problems > 0) row.getCell(6).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEE2E2' } };
+  });
+  const jt = j.addRow(['Total', view.totals.panels, view.totals.planned, view.totals.board, view.totals.diff,
+    view.totals.counts.over + view.totals.counts.notfound + view.totals.counts.noref, '']);
+  jt.font = { bold: true };
+  return wb.xlsx.writeBuffer();
+}
+
 async function writeAudit(tx, who, recordId, before, after) {
   await new sql.Request(tx)
     .input('who', sql.NVarChar(200), who)
@@ -627,7 +776,7 @@ const BASE_CSS =
   'button:focus-visible,input:focus,select:focus,a:focus-visible{outline:2px solid #253C5A;outline-offset:2px}';
 
 function page(title, active, body, extraHead) {
-  const links = [['/week', 'Week view'], ['/status', 'Status'], ['/load', 'Load data'], ['/', 'Plan']];
+  const links = [['/week', 'Week view'], ['/budget', 'Budget view'], ['/status', 'Status'], ['/load', 'Load data'], ['/', 'Plan']];
   let nav = '';
   links.forEach(function (l) {
     const cls = (l[0] === '/' ? 'cta' : '') + (l[0] === active ? ' on' : '');
@@ -789,6 +938,150 @@ async function weekPage(query) {
     '<div class="wrap"><table class="pl"><thead>' + head1 + head2 + '</thead><tbody>' + weekRow + body + '</tbody></table></div>', css);
 }
 
+async function budgetPage(query) {
+  const view = await getBudgetView((query.get('week') || '').trim(),
+    { day: query.get('day'), dept: query.get('dept'), show: query.get('show') });
+  if (!view.week) return page('Budget view', '/budget', '<div class="card">No weeks loaded yet.</div>');
+  const week = view.week;
+  const f = view.filters;
+  const t = view.totals;
+
+  function link(over) {
+    const p = { week: week, day: f.day === null ? '' : f.day, dept: f.dept === 'all' ? '' : f.dept, show: f.show === 'all' ? '' : f.show };
+    Object.keys(over).forEach(function (k) { p[k] = over[k]; });
+    const qs = Object.keys(p).filter(function (k) { return p[k] !== '' && p[k] !== null; })
+      .map(function (k) { return k + '=' + encodeURIComponent(p[k]); }).join('&');
+    return '/budget' + (qs ? '?' + qs : '');
+  }
+  function pill(href, label, on) {
+    return '<a class="pill' + (on ? ' on' : '') + '" href="' + esc(href) + '"' + (on ? ' aria-current="true"' : '') + '>' + label + '</a>';
+  }
+  function diffCell(d) {
+    if (d === null || d === undefined) return '<td class="n">–</td>';
+    const cls = d > RULES.matchTolerance ? ' bad' : (d < -RULES.matchTolerance ? ' warn' : ' ok');
+    return '<td class="n' + cls + '">' + esc(signed(d)) + '</td>';
+  }
+
+  const idx = view.weeks.indexOf(week);
+  let opts = '';
+  view.weeks.forEach(function (w) {
+    opts += '<option value="' + w + '"' + (w === week ? ' selected' : '') + '>Week of ' + weekLabel(w) + '</option>';
+  });
+  const prev = idx > 0 ? '<a class="btn2" href="' + esc(link({ week: view.weeks[idx - 1] })) + '" aria-label="Previous week">&larr;</a>' : '';
+  const next = idx < view.weeks.length - 1 ? '<a class="btn2" href="' + esc(link({ week: view.weeks[idx + 1] })) + '" aria-label="Next week">&rarr;</a>' : '';
+
+  let dayPills = pill(link({ day: '' }), 'All days', f.day === null);
+  for (let d = 0; d < 6; d++) dayPills += pill(link({ day: d }), castLabel(addDays(week, d)), f.day === d);
+  const deptPills = pill(link({ dept: '' }), 'Fix and C&B', f.dept === 'all') +
+    pill(link({ dept: 'FIX' }), 'Fix (Teams 1-8)', f.dept === 'FIX') + pill(link({ dept: 'C&B' }), 'C&B', f.dept === 'C&B');
+  let showOpts = '';
+  SHOW_OPTIONS.forEach(function (o) { showOpts += '<option value="' + o[0] + '"' + (o[0] === f.show ? ' selected' : '') + '>' + o[1] + '</option>'; });
+
+  const c = t.counts;
+  const problems = c.over + c.notfound + c.noref;
+  const tiles =
+    '<div class="tiles">' +
+    '<div class="tile"><span>Panels</span><b>' + t.panels + '</b><small>' + problems + ' with a problem</small></div>' +
+    '<div class="tile"><span>Planned hours</span><b>' + r2(t.planned) + '</b><small>Reo Planner budget</small></div>' +
+    '<div class="tile"><span>Production Board hours</span><b>' + r2(t.board) + '</b><small>for the panels found on the board</small></div>' +
+    '<div class="tile"><span>Difference</span><b class="' + (t.diff > RULES.matchTolerance ? 'bad' : (t.diff < -RULES.matchTolerance ? 'warn' : 'ok')) + '">' +
+    esc(signed(t.diff) || '0') + '</b><small>planned minus board</small></div>' +
+    '</div>' +
+    '<div class="chips"><span class="chip c-over">' + c.over + ' over</span><span class="chip c-notfound">' + c.notfound + ' not on board</span>' +
+    '<span class="chip c-noref">' + c.noref + ' no Ref</span><span class="chip c-under">' + c.under + ' under</span>' +
+    '<span class="chip c-match">' + c.match + ' match</span></div>';
+
+  let rowsHtml = '';
+  view.rows.forEach(function (r) {
+    const open = '/?week=' + week + '&day=' + r.first.day + '&team=' + r.first.team_id + '&entry=' + r.first.id;
+    rowsHtml += '<tr>' +
+      '<td><a href="' + esc(open) + '"><b>' + esc(r.ref || '(no Ref)') + '</b></a></td>' +
+      '<td>' + esc(r.job || '–') + '</td>' +
+      '<td>' + esc(castLabel(r.cast) || '–') + (r.outside ? ' <span class="muted" title="Cast date is outside the plan week ±1 week">*</span>' : '') + '</td>' +
+      '<td>' + esc(r.dept) + '</td>' +
+      '<td>' + esc(r.days.join(', ')) + '</td>' +
+      '<td>' + esc(r.teams.join(', ')) + '</td>' +
+      (f.day === null ? '' : '<td class="n">' + esc(fmtNum(r.dayHrs)) + '</td>') +
+      '<td class="n">' + esc(fmtNum(r.planned)) + '</td>' +
+      '<td class="n">' + (r.board === null ? '–' : esc(fmtNum(r.board))) + '</td>' +
+      diffCell(r.diff) +
+      '<td><span class="chip c-' + r.status + '">' + esc(r.label) + '</span></td></tr>';
+  });
+  if (!rowsHtml) rowsHtml = '<tr><td colspan="11" class="empty">Nothing matches these filters.</td></tr>';
+
+  let jobHtml = '';
+  view.byJob.forEach(function (j) {
+    jobHtml += '<tr><td><b>' + esc(j.job || 'Not on board / no Ref') + '</b></td><td class="n">' + j.panels + '</td>' +
+      '<td class="n">' + esc(fmtNum(j.planned)) + '</td><td class="n">' + (j.job ? esc(fmtNum(j.board)) : '–') + '</td>' +
+      (j.job ? diffCell(j.diff) : '<td class="n">–</td>') +
+      '<td class="n">' + (j.problems ? '<span class="chip c-over">' + j.problems + '</span>' : '<span class="muted">0</span>') + '</td></tr>';
+  });
+  if (!jobHtml) jobHtml = '<tr><td colspan="6" class="empty">No jobs.</td></tr>';
+
+  const css = '<style>' + CHIP_CSS +
+    '.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px}' +
+    '.bar select,.filters select{font-size:14px;padding:8px 14px;border-radius:999px;border:1px solid #C6C7C9;background:#fff;min-height:40px;color:#1F2328}' +
+    '.btn2{display:inline-flex;align-items:center;background:#fff;color:#253C5A;border:1px solid #C6C7C9;border-radius:999px;padding:8px 16px;font-size:14px;font-weight:500;min-height:40px;box-sizing:border-box;text-decoration:none}.btn2:hover{border-color:#253C5A}' +
+    '.btn{display:inline-flex;align-items:center;background:#253C5A;color:#fff;border-radius:999px;padding:10px 22px;font-size:14px;font-weight:500;min-height:44px;box-sizing:border-box;text-decoration:none}.btn:hover{background:#1A2C44}' +
+    '.filters{display:flex;flex-direction:column;gap:10px;margin-bottom:16px}' +
+    '.frow{display:flex;flex-wrap:wrap;gap:6px;align-items:center}' +
+    '.lbl{font-size:12px;font-weight:500;color:#6B6E73;text-transform:uppercase;letter-spacing:.06em;min-width:64px}' +
+    '.pill{border:1px solid #C6C7C9;background:#fff;color:#1F2328;border-radius:999px;padding:7px 14px;font-size:13px;font-weight:500;text-decoration:none;min-height:36px;box-sizing:border-box;display:inline-flex;align-items:center}' +
+    '.pill:hover{border-color:#253C5A}.pill.on{background:#253C5A;border-color:#253C5A;color:#fff}' +
+    '.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}' +
+    '.tile{background:#fff;border:1px solid #E3E4E6;border-radius:16px;padding:14px 18px;display:flex;flex-direction:column;gap:2px}' +
+    '.tile span{font-size:12px;color:#4B5563;text-transform:uppercase;letter-spacing:.05em}.tile b{font-size:28px;font-weight:600}.tile small{font-size:12px;color:#4B5563}' +
+    '.chips{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 18px}' +
+    '.cols{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}' +
+    '.cols .card{padding:18px}' +
+    '.wide{flex:999 1 640px;min-width:0}.narrow{flex:1 1 460px;min-width:0}' +
+    '.tw{overflow-x:auto}' +
+    'table.bv{border-collapse:collapse;width:100%;font-size:13px}' +
+    'table.bv th{text-align:left;font-weight:500;color:#4B5563;font-size:12px;text-transform:uppercase;letter-spacing:.04em;border-bottom:2px solid #253C5A;padding:8px;white-space:nowrap}' +
+    'table.bv td{border-bottom:1px solid #EEF0F2;padding:8px;vertical-align:middle}' +
+    'table.bv tr:hover td{background:#F9FAFB}' +
+    'table.bv .n{text-align:right;white-space:nowrap}table.bv th.n{text-align:right}' +
+    'table.bv a{color:#253C5A;text-decoration:none}table.bv a:hover{text-decoration:underline}' +
+    'table.bv tfoot td{font-weight:600;border-top:2px solid #253C5A;border-bottom:none}' +
+    '.warn{color:#92400E}.muted{color:#6B7280}.empty{color:#4B5563;padding:16px 8px}' +
+    'h2{font-size:17px;margin:0 0 4px}' +
+    '</style>';
+
+  const exportHref = link({}).replace('/budget', '/budget/export');
+  const body =
+    '<div class="bar"><h1 style="margin:0 12px 0 0;font-size:24px">Budget view</h1>' + prev +
+    '<form method="get" action="/budget" style="margin:0">' +
+    (f.day === null ? '' : '<input type="hidden" name="day" value="' + f.day + '">') +
+    (f.dept === 'all' ? '' : '<input type="hidden" name="dept" value="' + esc(f.dept) + '">') +
+    (f.show === 'all' ? '' : '<input type="hidden" name="show" value="' + esc(f.show) + '">') +
+    '<select aria-label="Week" name="week" onchange="this.form.submit()">' + opts + '</select></form>' + next +
+    '<a class="btn" style="margin-left:auto" href="' + esc(exportHref) + '">Export to Excel</a></div>' +
+    '<div class="filters">' +
+    '<div class="frow" role="group" aria-label="Day"><span class="lbl">Day</span>' + dayPills + '</div>' +
+    '<div class="frow" role="group" aria-label="Department"><span class="lbl">Dept</span>' + deptPills + '</div>' +
+    '<form class="frow" method="get" action="/budget"><label class="lbl" for="show">Show</label>' +
+    '<input type="hidden" name="week" value="' + week + '">' +
+    (f.day === null ? '' : '<input type="hidden" name="day" value="' + f.day + '">') +
+    (f.dept === 'all' ? '' : '<input type="hidden" name="dept" value="' + esc(f.dept) + '">') +
+    '<select id="show" name="show" onchange="this.form.submit()">' + showOpts + '</select>' +
+    '<noscript><button class="btn2" type="submit">Apply</button></noscript></form>' +
+    '</div>' + tiles +
+    '<div class="cols">' +
+    '<section class="card wide"><h2>Panels</h2><p class="muted" style="margin:0 0 10px;font-size:13px">Each panel\'s planned hours for the whole week against its Production Board budget. Biggest problems first. Click a Ref to open it on the Plan screen.' +
+    (f.day === null ? '' : ' Showing panels planned on ' + castLabel(addDays(week, f.day)) + '; hours are still the week\'s total.') + '</p>' +
+    '<div class="tw"><table class="bv"><thead><tr><th>Ref</th><th>Job</th><th>Cast</th><th>Dept</th><th>Days</th><th>Teams</th>' +
+    (f.day === null ? '' : '<th class="n">That day</th>') +
+    '<th class="n">Planned</th><th class="n">Board</th><th class="n">Diff</th><th>Status</th></tr></thead><tbody>' + rowsHtml + '</tbody>' +
+    '<tfoot><tr><td colspan="' + (f.day === null ? 6 : 7) + '">Total</td><td class="n">' + esc(fmtNum(t.planned)) + '</td><td class="n">' + esc(fmtNum(t.board)) + '</td>' +
+    diffCell(t.diff) + '<td></td></tr></tfoot></table></div>' +
+    '<p class="muted" style="font-size:12px;margin:10px 0 0">Within ' + RULES.matchTolerance + ' hrs counts as a match. * Cast date is outside the plan week ±1 week, so the nearest cast date was used.</p></section>' +
+    '<section class="card narrow"><h2>By job</h2><p class="muted" style="margin:0 0 10px;font-size:13px">Totals for the panels shown.</p>' +
+    '<div class="tw"><table class="bv"><thead><tr><th>Job</th><th class="n">Panels</th><th class="n">Planned</th><th class="n">Board</th><th class="n">Diff</th><th class="n">Problems</th></tr></thead>' +
+    '<tbody>' + jobHtml + '</tbody></table></div></section>' +
+    '</div>';
+  return page('Budget view', '/budget', body, css);
+}
+
 function planPage() {
   const css = '<style>' + CHIP_CSS +
     '.cols{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start}' +
@@ -889,6 +1182,22 @@ http.createServer(async function (req, res) {
       sendJson(res, 200, { ok: true, result: await getPlan((query.get('week') || '').trim()) });
       return;
     }
+    if (url === '/api/budget' && req.method === 'GET') {
+      sendJson(res, 200, { ok: true, result: await getBudgetView((query.get('week') || '').trim(),
+        { day: query.get('day'), dept: query.get('dept'), show: query.get('show') }) });
+      return;
+    }
+    if (url === '/budget/export' && req.method === 'GET') {
+      const view = await getBudgetView((query.get('week') || '').trim(),
+        { day: query.get('day'), dept: query.get('dept'), show: query.get('show') });
+      const buf = await budgetWorkbook(view);
+      res.writeHead(200, {
+        'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'Content-Disposition': 'attachment; filename="Reo budget view ' + view.week + '.xlsx"'
+      });
+      res.end(Buffer.from(buf));
+      return;
+    }
     if (url === '/api/search' && req.method === 'GET') {
       sendJson(res, 200, { ok: true, result: await searchBoard((query.get('week') || '').trim(), Number(query.get('team')), query.get('q') || '') });
       return;
@@ -927,6 +1236,7 @@ http.createServer(async function (req, res) {
     let html;
     if (url === '/') html = planPage();
     else if (url === '/week' || url === '/planner') html = await weekPage(query);
+    else if (url === '/budget') html = await budgetPage(query);
     else if (url === '/status') html = await statusPage();
     else if (url === '/load') html = loadPage();
     else { res.writeHead(404); res.end('Not found'); return; }

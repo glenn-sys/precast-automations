@@ -9,6 +9,7 @@
     "node": ">=20"
   },
   "dependencies": {
-    "mssql": "^12.8.4"
+    "mssql": "^12.8.4",
+    "exceljs": "^4.4.0"
   }
 }
