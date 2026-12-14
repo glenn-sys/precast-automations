@@ -27,7 +27,7 @@ Last updated: 14 Dec 2026, 4:20pm.
 - Checked 14 Dec on the extracted data: week of 7 Dec shows 67 panels, 4 over, 4 under, 4 no Ref, 55 match (same as the Week view).
 
 ## Presentation for Paul (Miro)
-- Board: https://miro.com/app/board/uXjVEEdUhvE=/ , deck "Precast HQ: from spreadsheets to one connected system" (12 slides, 1920x1080).
+- Board: https://miro.com/app/board/uXjVEEdUhvE=/ , deck "Precast HQ: from spreadsheets to one connected system" (13 slides, 1920x1080).
 - Order: cover; Today (8 systems, retyping arrows); What that costs you; Bolted on, or built in (Paul's Claude agents run from a laptop vs built in one place); How the new system works (3 layers + what happens when Emerson saves); From workbook to database (real PA41 rows; change log row is illustrative); The future state (new detailed diagram, 14 Dec); What it costs to run (NZ$ only, plus GST: pilot about $42/month, full system $65-115, ceiling under $170); Your data is safe; Your code is safe, and yours; Getting there (5 steps with gates); Live demo; What we need from you (4 asks).
 - Tone (Glenn): don't patronise Paul about the current state. He has built Claude agents that run reports off the data; frame them as proof of value that sits outside the system and depends on a laptop.
 - The older "Future state" frame sits beside "Current state" on the board.
