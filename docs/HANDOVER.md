@@ -1,6 +1,6 @@
 # Handover
 
-Last updated: 15 Dec 2026, 7:00am.
+Last updated: 15 Dec 2026, 10:00am.
 
 **For a new chat:** read this and `CLAUDE.md`, then `DEMO-RULES.md`, then wait for Glenn's instruction. Don't start any task on your own. The detailed handover is `claude/demo-build-handover.md` in the claude.ai Project "Precast" (not in this repo).
 
@@ -29,12 +29,11 @@ Last updated: 15 Dec 2026, 7:00am.
 - Rules in one place: `RULES` at the top of `server.js`; breaks in `BREAKS` at the top of `board-view.js`.
 - In the workbook each column (Budget, Est, Actual, Rework) can start at its own time, so one panel can be several entries (e.g. PA19 on 7 Dec). The Board view shows them the same way.
 
-## SharePoint link (waiting on the admin approval)
-- 15 Dec: Sites.Read.All (application) added to the app registration's API permissions (done in Glenn's Chrome). Shows "Not granted". Approval email with the link drafted for Paul. Still to do: client secret (Glenn creates it himself; Claude may not handle keys) into app setting `GRAPH_CLIENT_SECRET`.
+## SharePoint link (approved 15 Dec)
 - Read only. File: Production Board_2023.xlsx in the PrecastHQLimited site (address in app setting `BOARD_SHAREPOINT_URL`).
-- Ask: a Precast admin approves the app registration `precast-reo-demo` (client ID 4052a8f0-f337-4b5c-9210-b59428a6daeb) for Microsoft Graph **Sites.Read.All** (application). Consent link: `https://login.microsoftonline.com/1952a943-42cf-4ced-bc6d-0aba5682af09/adminconsent?client_id=4052a8f0-f337-4b5c-9210-b59428a6daeb`
-- Before sending it: add Sites.Read.All (application) under the app registration's API permissions, and add a client secret; put it in app setting `GRAPH_CLIENT_SECRET` (never in the repo).
-- After approval: app settings `BOARD_SOURCE=sharepoint` (and optionally `BOARD_REFRESH_MINUTES`, default 10). It refreshes on start and every 10 minutes, only when the file changed. Use "Try SharePoint now" on `/load` to test before switching on.
+- **Done:** Sites.Read.All (application) added to app registration `precast-reo-demo` (client ID 4052a8f0-f337-4b5c-9210-b59428a6daeb); **Paul approved it 15 Dec** (shows "Granted for Precast HQ Limited").
+- **Next:** Glenn creates a client secret (Certificates & secrets › New client secret, 24 months) and pastes the Value into the web app's setting `GRAPH_CLIENT_SECRET` himself (Claude never handles keys; never in the repo). Then set `BOARD_SOURCE=sharepoint` (optional `BOARD_REFRESH_MINUTES`, default 10). Test first with "Try SharePoint now" on `/load`.
+- It refreshes on start and every 10 minutes, only when the file changed. Read only: never writes to the workbook.
 
 ## Daily budget-check email (Power Automate)
 - Flow "Reo Budget Check – Live", Mon-Sat 4:00pm. Reads both live workbooks (read only), emails Glenn, Paul and Emerson. Subject still starts "TEST:".
@@ -42,13 +41,12 @@ Last updated: 15 Dec 2026, 7:00am.
 - Once Emerson plans in the app instead of the workbook, this email will be checking the old workbook. Decide then whether to retire it.
 
 ## Next
-1. Glenn: upload the Production Board copy and import the Reo workbook on `/load` (test database), check the Board view.
-2. Admin approval tomorrow; then switch on SharePoint, then switch to the live database.
+1. Glenn: import the Reo workbook on `/load` (test database) so staff names and labour hours show on the Board; upload the Production Board copy too.
+2. Client secret → switch SharePoint on → switch to the live database `reo-demo` and load it.
 3. Questions for Paul: can Emerson change the Budget hours (Paul said he can't override them; today he can, so a panel can be split across days)? How should Rework show on the Board (today: its own red bar from the start time)?
 4. Confirm Tue 15 Dec 4pm budget-check email.
 
 ## Still open
-- Who holds Precast's Microsoft admin login.
 - Staff sign-in (after the approval).
 - Staff colours (Extrastaff / PHQ / Tradestaff) from the workbook aren't shown yet.
 - Production Board job budget table (row 171 down) not mapped.

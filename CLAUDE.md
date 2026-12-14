@@ -28,7 +28,8 @@
 - Every action is a named function. Screens call those functions, and the AI agent will call the same ones later.
 - Automations are stored as rows in `automation_rules`, with every run logged in `automation_runs`. They are not hard-coded.
 - Every change a person makes is written to `audit_log`.
-- The app's access to SharePoint is **read only**. No code path writes to a workbook.
+- **CRITICAL: nothing we build may ever write to, edit or save the live workbooks** (Reo Digital Planning Board, Production Board). Apps, scripts and flows only read them. Anything we write goes to our own files or the database.
+- When opening a live workbook in the browser (by Glenn or by Claude in Glenn's Chrome), use **Viewing mode only**. Editing mode autosaves under Glenn's name even if nothing is typed.
 - **No passwords, keys, company data or workbook copies in this repo, ever.** The repo is public on purpose (Paul's choice; don't raise it). Settings live in Azure.
 - Test on the test copies and the test database first. Touch live data only after Paul's OK.
 

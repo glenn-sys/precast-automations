@@ -13,6 +13,6 @@
 - Every change is logged in `audit_log`.
 
 ## Still applies
-- The app only reads SharePoint. No code path writes to a workbook.
+- **Critical: nothing we build ever writes to, edits or saves the live workbooks.** Read only, always. Open live files in Viewing mode only.
 - No workbook copies, company data, passwords or secrets in this repo.
 - Short replies, one topic at a time, three actions at a time.
