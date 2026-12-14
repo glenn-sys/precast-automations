@@ -1,23 +1,32 @@
-// Reo Planner demo app.
+// Reo Planner app (Precast HQ). First live piece of the connected system.
 // Pages:
 //   /          Plan screen (Emerson): pick day, team and panel; budget comes from the Production Board
+//   /board     Board view: one day laid out like the workbook day tab (timeline, bars, staff, totals)
 //   /week      Week view: whole week, all teams side by side, flags shown
 //   /budget    Budget view (Paul): every panel in a week, planned vs Production Board budget, by job, Export to Excel
-//   /status    Database check + counts
-//   /load      Load the history files (production_items.csv, reo_plan_entries.csv, sync_issues.csv)
+//   /status    Database and Production Board status
+//   /load      Refresh the Production Board from a file or SharePoint; import history and staff from the Reo workbook
 // API (the screens use these; the AI agent can use the same named functions later):
-//   GET    /api/plan?week=YYYY-MM-DD           week entries + budget checks
+//   GET    /api/plan?week=YYYY-MM-DD           week entries + budget checks + staff
 //   GET    /api/search?week=&team=&q=          Production Board panels to pick from
 //   GET    /api/budget?week=&day=&dept=&show=  budget view (same data as /budget; /budget/export gives the Excel file)
 //   POST   /api/entries                        add an entry
 //   PUT    /api/entries/:id                    change an entry
 //   DELETE /api/entries/:id                    remove an entry
-// Every add, change and remove is written to audit_log.
+//   PUT    /api/crew                           set the staff (and their labour hours) for one team on one day
+//   POST   /api/board/upload                   refresh the Production Board from an uploaded .xlsx (body = the file)
+//   POST   /api/board/refresh                  refresh the Production Board from SharePoint now
+//   POST   /api/reo/import                     import history entries and staff from the Reo workbook (body = the file)
+// Every add, change and remove is written to audit_log. Nothing ever writes to a workbook.
 // The app reaches the database with its own Azure identity (no password).
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const sql = require('mssql');
+const reader = require('./board-reader');
+const boardView = require('./board-view');
+const { ensureSchema } = require('./schema');
+const sharepoint = require('./sharepoint');
 
 const dbConfig = {
   server: 'precast-demo-sql-glenn.database.windows.net',
@@ -40,10 +49,14 @@ const RULES = {
 let poolPromise = null;
 function getPool() {
   if (!poolPromise) {
-    poolPromise = sql.connect(dbConfig).catch(function (e) { poolPromise = null; throw e; });
+    poolPromise = sql.connect(dbConfig)
+      .then(function (pool) { return ensureSchema(pool).then(function () { return pool; }); })
+      .catch(function (e) { poolPromise = null; throw e; });
   }
   return poolPromise;
 }
+
+const IS_TEST_DB = /-test$/.test(dbConfig.database);
 
 // ---------- helpers ----------
 function esc(s) {
@@ -111,7 +124,7 @@ function refKey(ref) {
 const TEAM_IDS = { 'Team 1': 1, 'Team 2': 2, 'Team 3': 3, 'Team 4': 4, 'Team 5': 5, 'Team 6': 6, 'Team 7': 7, 'Team 8': 8, 'C&B': 9 };
 const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-function readBody(req, limit) {
+function readBuffer(req, limit) {
   return new Promise(function (resolve, reject) {
     let size = 0;
     const chunks = [];
@@ -120,49 +133,16 @@ function readBody(req, limit) {
       if (size > limit) { reject(new Error('Upload too big')); req.destroy(); return; }
       chunks.push(c);
     });
-    req.on('end', function () { resolve(Buffer.concat(chunks).toString('utf8')); });
+    req.on('end', function () { resolve(Buffer.concat(chunks)); });
     req.on('error', reject);
   });
 }
 
-function parseCsv(text) {
-  // Simple CSV reader: handles quoted fields, commas and doubled quotes inside quotes.
-  const rows = [];
-  let row = [];
-  let field = '';
-  let inQuotes = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (inQuotes) {
-      if (c === '"') {
-        if (text[i + 1] === '"') { field += '"'; i++; } else { inQuotes = false; }
-      } else {
-        field += c;
-      }
-    } else if (c === '"') {
-      inQuotes = true;
-    } else if (c === ',') {
-      row.push(field); field = '';
-    } else if (c === '\n' || c === '\r') {
-      if (c === '\r' && text[i + 1] === '\n') i++;
-      row.push(field); field = '';
-      if (row.length > 1 || row[0] !== '') rows.push(row);
-      row = [];
-    } else {
-      field += c;
-    }
-  }
-  if (field !== '' || row.length > 0) { row.push(field); rows.push(row); }
-  if (rows.length === 0) return [];
-  const head = rows[0].map(function (h) { return h.trim(); });
-  return rows.slice(1).map(function (r) {
-    const o = {};
-    for (let k = 0; k < head.length; k++) o[head[k]] = r[k] === undefined ? '' : r[k];
-    return o;
-  });
+async function readBody(req, limit) {
+  return (await readBuffer(req, limit)).toString('utf8');
 }
 
-// ---------- Production Board (read only; cached until the next history load) ----------
+// ---------- Production Board (read only; cached until the next refresh) ----------
 let boardCache = null;
 
 async function getBoard() {
@@ -219,12 +199,13 @@ async function getStatus() {
   const r = await pool.request().query(
     'SELECT (SELECT COUNT(*) FROM reo_teams) AS teams,' +
     ' (SELECT COUNT(*) FROM jobs) AS jobs,' +
-    ' (SELECT COUNT(*) FROM production_items) AS items,' +
+    ' (SELECT COUNT(*) FROM production_items WHERE removed = 0) AS items,' +
     ' (SELECT COUNT(*) FROM reo_plan_entries) AS entries,' +
     ' (SELECT COUNT(DISTINCT week_monday) FROM reo_plan_entries) AS weeks,' +
-    ' (SELECT MIN(cast_date) FROM production_items) AS first_cast,' +
-    ' (SELECT MAX(cast_date) FROM production_items) AS last_cast,' +
-    " (SELECT COUNT(*) FROM audit_log WHERE table_name = 'reo_plan_entries') AS changes");
+    ' (SELECT COUNT(DISTINCT CONCAT(work_date, team_id)) FROM reo_crew_members) AS crew_days,' +
+    ' (SELECT MIN(cast_date) FROM production_items WHERE removed = 0) AS first_cast,' +
+    ' (SELECT MAX(cast_date) FROM production_items WHERE removed = 0) AS last_cast,' +
+    " (SELECT COUNT(*) FROM audit_log WHERE table_name IN ('reo_plan_entries', 'reo_crew_members')) AS changes");
   return r.recordset[0];
 }
 
@@ -314,7 +295,8 @@ async function getPlan(week) {
   const entries = week ? await getPlannerWeek(week) : [];
   const check = week ? await checkWeek(week, entries) : { checks: {}, counts: {} };
   entries.forEach(function (e) { e.check = checkKeyFor(e); });
-  return { week: week, weeks: weeks, teams: teams, entries: entries, checks: check.checks, counts: check.counts, rules: RULES };
+  const crew = week ? await getCrewWeek(week) : [];
+  return { week: week, weeks: weeks, teams: teams, entries: entries, crew: crew, checks: check.checks, counts: check.counts, rules: RULES };
 }
 
 // Production Board panels Emerson can pick for a week and team.
@@ -633,117 +615,267 @@ async function deleteEntry(id, who) {
   }
 }
 
-async function loadHistory(files, who) {
-  const items = parseCsv(files.production_items || '');
-  const entries = parseCsv(files.reo_plan_entries || '');
-  const issues = parseCsv(files.sync_issues || '');
-  if (items.length === 0 || entries.length === 0) {
-    throw new Error('Both production_items.csv and reo_plan_entries.csv are needed.');
-  }
+// ---------- Production Board refresh (read only: copies the board into the database, never writes back) ----------
+// Panels are matched on cast date + bed row. New ones are added, changed ones updated, and ones no longer on the board
+// are marked removed (kept for the record). Reo Planner entries are never touched.
+const PB_JSON_COLS =
+  "cast_date DATE '$.cast_date', bed_row INT '$.bed_row', job_number NVARCHAR(50) '$.job', ref NVARCHAR(100) '$.ref'," +
+  " m3 DECIMAL(12,4) '$.m3', cb_hrs DECIMAL(12,4) '$.cb', fix_hrs DECIMAL(12,4) '$.fix', chip_hrs DECIMAL(12,4) '$.chip'," +
+  " pro_hrs DECIMAL(12,4) '$.pro', fin_hrs DECIMAL(12,4) '$.fin', yard_hrs DECIMAL(12,4) '$.yard', dollars DECIMAL(14,2) '$.dollars'," +
+  " reo_kg DECIMAL(12,4) '$.reo_kg', lm DECIMAL(12,4) '$.lm', source_cell NVARCHAR(20) '$.source_cell'";
+const PB_FIELDS = ['job_number', 'ref', 'm3', 'cb_hrs', 'fix_hrs', 'chip_hrs', 'pro_hrs', 'fin_hrs', 'yard_hrs', 'dollars', 'reo_kg', 'lm', 'source_cell'];
 
+let syncing = false;
+
+async function syncBoard(buffer, meta, who) {
+  if (syncing) throw new Error('A Production Board refresh is already running. Try again in a minute.');
+  syncing = true;
+  try {
+    return await syncBoardRun(buffer, meta, who);
+  } finally {
+    syncing = false;
+  }
+}
+
+async function syncBoardRun(buffer, meta, who) {
+  const pool = await getPool();
+  const run = await pool.request()
+    .input('note', sql.NVarChar(400), (meta.source === 'sharepoint' ? 'SharePoint' : 'Uploaded file') + (meta.name ? ': ' + meta.name : '') + ' (by ' + who + ')')
+    .input('mod', sql.DateTime2, meta.modified ? new Date(meta.modified) : null)
+    .query("INSERT INTO sync_runs (started_at, result, workbook_modified, note) OUTPUT INSERTED.id VALUES (SYSUTCDATETIME(), 'running', @mod, @note)");
+  const runId = run.recordset[0].id;
+  try {
+    const out = await reader.readProductionBoard(buffer);
+    const tx = new sql.Transaction(pool);
+    await tx.begin();
+    try {
+      const json = JSON.stringify(out.items);
+      const r = await new sql.Request(tx)
+        .input('j', sql.NVarChar(sql.MAX), json)
+        .query(
+          'DECLARE @acts TABLE (act NVARCHAR(10));' +
+          ' MERGE production_items AS t USING (SELECT * FROM OPENJSON(@j) WITH (' + PB_JSON_COLS + ')) AS s' +
+          ' ON t.cast_date = s.cast_date AND t.bed_row = s.bed_row' +
+          ' WHEN MATCHED AND (t.removed = 1 OR EXISTS (SELECT ' + PB_FIELDS.map(function (f) { return 's.' + f; }).join(', ') +
+          ' EXCEPT SELECT ' + PB_FIELDS.map(function (f) { return 't.' + f; }).join(', ') + '))' +
+          ' THEN UPDATE SET ' + PB_FIELDS.map(function (f) { return f + ' = s.' + f; }).join(', ') + ', removed = 0, updated_at = SYSUTCDATETIME()' +
+          ' WHEN NOT MATCHED BY TARGET THEN INSERT (cast_date, bed_row, ' + PB_FIELDS.join(', ') + ')' +
+          ' VALUES (s.cast_date, s.bed_row, ' + PB_FIELDS.map(function (f) { return 's.' + f; }).join(', ') + ')' +
+          ' WHEN NOT MATCHED BY SOURCE AND t.removed = 0 THEN UPDATE SET removed = 1, updated_at = SYSUTCDATETIME()' +
+          ' OUTPUT $action INTO @acts;' +
+          ' MERGE jobs AS t USING (SELECT job_number, MIN(cast_date) AS f, MAX(cast_date) AS l FROM OPENJSON(@j) WITH (' + PB_JSON_COLS + ') GROUP BY job_number) AS s' +
+          ' ON t.job_number = s.job_number' +
+          ' WHEN MATCHED THEN UPDATE SET first_seen = s.f, last_seen = s.l' +
+          ' WHEN NOT MATCHED THEN INSERT (job_number, first_seen, last_seen) VALUES (s.job_number, s.f, s.l);' +
+          " SELECT SUM(CASE WHEN act = 'INSERT' THEN 1 ELSE 0 END) AS added, SUM(CASE WHEN act = 'UPDATE' THEN 1 ELSE 0 END) AS changed FROM @acts;");
+      const counts = { added: r.recordsets[0][0].added || 0, changed: r.recordsets[0][0].changed || 0 };
+      for (let i = 0; i < out.issues.length; i++) {
+        const s = out.issues[i];
+        await new sql.Request(tx)
+          .input('run', sql.Int, runId)
+          .input('d', sql.Date, s.cast_date ? new Date(s.cast_date) : null)
+          .input('cell', sql.NVarChar(20), s.cell)
+          .input('reason', sql.NVarChar(200), s.reason)
+          .input('contents', sql.NVarChar(400), String(s.contents).slice(0, 400))
+          .query('INSERT INTO sync_issues (run_id, cast_date, cell, reason, contents) VALUES (@run, @d, @cell, @reason, @contents)');
+      }
+      await new sql.Request(tx)
+        .input('id', sql.Int, runId)
+        .input('read', sql.Int, out.items.length + out.issues.length)
+        .input('loaded', sql.Int, out.items.length)
+        .input('flagged', sql.Int, out.issues.length)
+        .input('note', sql.NVarChar(400), 'added ' + counts.added + ', changed or removed ' + counts.changed)
+        .query("UPDATE sync_runs SET finished_at = SYSUTCDATETIME(), result = 'ok', rows_read = @read, rows_loaded = @loaded, rows_flagged = @flagged," +
+          " note = LEFT(note + ' · ' + @note, 400) WHERE id = @id");
+      await tx.commit();
+      boardCache = null;
+      return { panels: out.items.length, flagged: out.issues.length, added: counts.added, changed: counts.changed };
+    } catch (e) {
+      try { await tx.rollback(); } catch (e2) { /* already rolled back */ }
+      throw e;
+    }
+  } catch (e) {
+    await pool.request().input('id', sql.Int, runId).input('err', sql.NVarChar(400), String(e.message).slice(0, 380))
+      .query("UPDATE sync_runs SET finished_at = SYSUTCDATETIME(), result = 'failed', note = LEFT(note + ' · ' + @err, 400) WHERE id = @id");
+    throw e;
+  }
+}
+
+function boardSource() {
+  return process.env.BOARD_SOURCE === 'sharepoint' && process.env.BOARD_SHAREPOINT_URL ? 'sharepoint' : 'file';
+}
+
+// Reads the live Production Board from SharePoint, if it changed since the last good refresh.
+async function refreshFromSharePoint(who) {
+  if (!process.env.BOARD_SHAREPOINT_URL) throw new Error('No SharePoint address set yet.');
+  const pool = await getPool();
+  const last = await pool.request().query(
+    "SELECT TOP 1 workbook_modified FROM sync_runs WHERE result = 'ok' AND note LIKE 'SharePoint%' ORDER BY id DESC");
+  const lastMod = last.recordset.length ? last.recordset[0].workbook_modified : null;
+  const f = await sharepoint.fetchBoardFile(lastMod);
+  if (f.unchanged) return { unchanged: true, modified: f.modified };
+  return syncBoard(f.buffer, { source: 'sharepoint', modified: f.modified, name: f.name }, who);
+}
+
+let lastAutoError = null;
+function startBoardTimer() {
+  if (boardSource() !== 'sharepoint') return;
+  const mins = Math.max(2, Number(process.env.BOARD_REFRESH_MINUTES) || 10);
+  function tick() {
+    refreshFromSharePoint('Automatic refresh')
+      .then(function () { lastAutoError = null; })
+      .catch(function (e) { lastAutoError = { at: new Date().toISOString(), message: e.message }; console.error('Board refresh failed:', e.message); });
+  }
+  setTimeout(tick, 15000);
+  setInterval(tick, mins * 60000);
+}
+
+async function getBoardStatus() {
+  const pool = await getPool();
+  const r = await pool.request().query(
+    'SELECT TOP 8 id, started_at, finished_at, result, rows_loaded, rows_flagged, workbook_modified, note FROM sync_runs ORDER BY id DESC');
+  const lastOk = r.recordset.filter(function (x) { return x.result === 'ok'; })[0] || null;
+  let issues = [];
+  if (lastOk) {
+    const i = await pool.request().input('run', sql.Int, lastOk.id)
+      .query('SELECT cast_date, cell, reason, contents FROM sync_issues WHERE run_id = @run ORDER BY cast_date, cell');
+    issues = i.recordset;
+  }
+  return {
+    source: boardSource(), sharepointSet: !!process.env.BOARD_SHAREPOINT_URL,
+    everyMinutes: Math.max(2, Number(process.env.BOARD_REFRESH_MINUTES) || 10),
+    runs: r.recordset, lastOk: lastOk, issues: issues, lastAutoError: lastAutoError
+  };
+}
+
+// ---------- staff on each team each day ----------
+function crewOut(rows, week) {
+  const by = {};
+  rows.forEach(function (m) {
+    const d = isoDate(m.work_date);
+    const k = d + '|' + m.team_id;
+    if (!by[k]) by[k] = { work_date: d, day: week ? dayDiff(d, week) : null, team_id: m.team_id, members: [] };
+    by[k].members.push({ name: m.name, labour: m.labour_hours === null ? null : r2(m.labour_hours) });
+  });
+  return Object.keys(by).map(function (k) { return by[k]; });
+}
+
+async function getCrewWeek(week) {
+  const pool = await getPool();
+  const r = await pool.request()
+    .input('a', sql.Date, new Date(week))
+    .input('b', sql.Date, new Date(addDays(week, 6)))
+    .query('SELECT work_date, team_id, position, name, labour_hours FROM reo_crew_members WHERE work_date BETWEEN @a AND @b ORDER BY work_date, team_id, position');
+  return crewOut(r.recordset, week);
+}
+
+// Replaces the staff list for one team on one day. members: [{ name, labour }]
+async function setCrew(d, who) {
+  const week = String(d.week || '');
+  const day = Number(d.day);
+  const teamId = Number(d.team_id);
+  if (!isMonday(week)) throw new Error('Pick a week.');
+  if (!(day >= 0 && day <= 6)) throw new Error('Pick a day.');
+  if (!(teamId >= 1 && teamId <= 9)) throw new Error('Pick a team.');
+  const members = [];
+  (Array.isArray(d.members) ? d.members : []).forEach(function (m) {
+    const name = String(m && m.name || '').trim();
+    if (!name) return;
+    if (name.length > 100) throw new Error('Names must be 100 characters or less.');
+    let labour = null;
+    if (m.labour !== undefined && m.labour !== null && String(m.labour).trim() !== '') {
+      labour = Number(m.labour);
+      if (isNaN(labour) || labour < 0 || labour > 24) throw new Error('Labour hours for ' + name + ' must be between 0 and 24.');
+      labour = r2(labour);
+    }
+    members.push({ name: name, labour: labour });
+  });
+  const date = addDays(week, day);
   const pool = await getPool();
   const tx = new sql.Transaction(pool);
   await tx.begin();
   try {
-    // Start clean: this is a one-off history load for the demo.
-    await new sql.Request(tx).query(
-      'DELETE FROM reo_plan_entries; DELETE FROM production_items; DELETE FROM jobs;' +
-      ' DELETE FROM sync_issues; DELETE FROM sync_runs;');
-
-    const run = await new sql.Request(tx)
-      .input('who', sql.NVarChar(200), who)
-      .query("INSERT INTO sync_runs (started_at, result, note) OUTPUT INSERTED.id VALUES (SYSUTCDATETIME(), 'running', 'History load from workbook copies by ' + @who)");
-    const runId = run.recordset[0].id;
-
-    // Jobs
-    const jobDates = {};
-    items.forEach(function (it) {
-      const j = jobDates[it.job] || { first: it.cast_date, last: it.cast_date };
-      if (it.cast_date < j.first) j.first = it.cast_date;
-      if (it.cast_date > j.last) j.last = it.cast_date;
-      jobDates[it.job] = j;
-    });
-    const jobs = new sql.Table('jobs');
-    jobs.columns.add('job_number', sql.NVarChar(50), { nullable: false });
-    jobs.columns.add('first_seen', sql.Date, { nullable: true });
-    jobs.columns.add('last_seen', sql.Date, { nullable: true });
-    Object.keys(jobDates).forEach(function (j) {
-      jobs.rows.add(j, new Date(jobDates[j].first), new Date(jobDates[j].last));
-    });
-    await new sql.Request(tx).bulk(jobs);
-
-    // Production Board items
-    const pi = new sql.Table('production_items');
-    pi.columns.add('cast_date', sql.Date, { nullable: false });
-    pi.columns.add('bed_row', sql.Int, { nullable: false });
-    pi.columns.add('job_number', sql.NVarChar(50), { nullable: false });
-    pi.columns.add('ref', sql.NVarChar(100), { nullable: false });
-    ['m3', 'cb_hrs', 'fix_hrs', 'chip_hrs', 'pro_hrs', 'fin_hrs', 'yard_hrs'].forEach(function (c) {
-      pi.columns.add(c, sql.Decimal(12, 4), { nullable: true });
-    });
-    pi.columns.add('dollars', sql.Decimal(14, 2), { nullable: true });
-    pi.columns.add('reo_kg', sql.Decimal(12, 4), { nullable: true });
-    pi.columns.add('lm', sql.Decimal(12, 4), { nullable: true });
-    pi.columns.add('source_cell', sql.NVarChar(20), { nullable: true });
-    items.forEach(function (it) {
-      pi.rows.add(new Date(it.cast_date), Number(it.bed_row), it.job, it.ref,
-        num(it.m3), num(it.cb), num(it.fix), num(it.chip), num(it.pro), num(it.fin), num(it.yard),
-        num(it.dollars), num(it.reo_kg), num(it.lm), it.source_cell);
-    });
-    await new sql.Request(tx).bulk(pi);
-
-    // Reo Planner history: Budget, Est, Actual, Rework hours and KG per entry
-    const pe = new sql.Table('reo_plan_entries');
-    pe.columns.add('week_monday', sql.Date, { nullable: false });
-    pe.columns.add('work_date', sql.Date, { nullable: false });
-    pe.columns.add('team_id', sql.Int, { nullable: false });
-    pe.columns.add('ref', sql.NVarChar(100), { nullable: true });
-    pe.columns.add('budget_hours', sql.Decimal(8, 2), { nullable: true });
-    pe.columns.add('source', sql.NVarChar(20), { nullable: false });
-    pe.columns.add('source_cell', sql.NVarChar(40), { nullable: true });
-    pe.columns.add('created_by', sql.NVarChar(200), { nullable: true });
-    pe.columns.add('start_time', sql.Time(0), { nullable: true });
-    pe.columns.add('est_hours', sql.Decimal(8, 2), { nullable: true });
-    pe.columns.add('actual_hours', sql.Decimal(8, 2), { nullable: true });
-    pe.columns.add('rework_hours', sql.Decimal(8, 2), { nullable: true });
-    pe.columns.add('reo_kg', sql.Decimal(12, 2), { nullable: true });
-    let skipped = 0;
-    entries.forEach(function (e) {
-      const team = TEAM_IDS[e.team];
-      if (!team) { skipped++; return; }
-      pe.rows.add(new Date(e.week_monday), new Date(e.work_date), team, e.ref === '' ? null : e.ref,
-        num(e.budget_hours), 'history', e.source_cell, who, timeValue(e.start_time),
-        num(e.est_hours), num(e.actual_hours), num(e.rework_hours), num(e.reo_kg));
-    });
-    await new sql.Request(tx).bulk(pe);
-
-    // Flagged Production Board rows
-    for (let i = 0; i < issues.length; i++) {
-      const s = issues[i];
+    const old = await new sql.Request(tx).input('d', sql.Date, new Date(date)).input('t', sql.Int, teamId)
+      .query('SELECT name, labour_hours FROM reo_crew_members WHERE work_date = @d AND team_id = @t ORDER BY position');
+    const before = old.recordset.map(function (m) { return { name: m.name, labour: m.labour_hours === null ? null : r2(m.labour_hours) }; });
+    await new sql.Request(tx).input('d', sql.Date, new Date(date)).input('t', sql.Int, teamId)
+      .query('DELETE FROM reo_crew_members WHERE work_date = @d AND team_id = @t');
+    for (let i = 0; i < members.length; i++) {
       await new sql.Request(tx)
-        .input('run', sql.Int, runId)
-        .input('d', sql.Date, s.cast_date ? new Date(s.cast_date) : null)
-        .input('cell', sql.NVarChar(20), s.cell)
-        .input('reason', sql.NVarChar(200), s.reason)
-        .input('contents', sql.NVarChar(400), s.contents)
-        .query('INSERT INTO sync_issues (run_id, cast_date, cell, reason, contents) VALUES (@run, @d, @cell, @reason, @contents)');
+        .input('d', sql.Date, new Date(date)).input('t', sql.Int, teamId).input('p', sql.Int, i + 1)
+        .input('n', sql.NVarChar(100), members[i].name).input('l', sql.Decimal(6, 2), members[i].labour).input('who', sql.NVarChar(200), who)
+        .query("INSERT INTO reo_crew_members (work_date, team_id, position, name, labour_hours, source, created_by) VALUES (@d, @t, @p, @n, @l, 'screen', @who)");
     }
-
-    await new sql.Request(tx)
-      .input('id', sql.Int, runId)
-      .input('read', sql.Int, items.length + entries.length)
-      .input('loaded', sql.Int, items.length + entries.length - skipped)
-      .input('flagged', sql.Int, issues.length)
-      .query("UPDATE sync_runs SET finished_at = SYSUTCDATETIME(), result = 'ok', rows_read = @read, rows_loaded = @loaded, rows_flagged = @flagged WHERE id = @id");
-
     await new sql.Request(tx)
       .input('who', sql.NVarChar(200), who)
-      .input('after', sql.NVarChar(sql.MAX), JSON.stringify({ items: items.length, entries: entries.length - skipped, issues: issues.length }))
-      .query("INSERT INTO audit_log (who, table_name, record_id, after_json) VALUES (@who, 'history_load', 'all', @after)");
-
+      .input('id', sql.NVarChar(100), date + ' team ' + teamId)
+      .input('before', sql.NVarChar(sql.MAX), JSON.stringify(before))
+      .input('after', sql.NVarChar(sql.MAX), JSON.stringify(members))
+      .query("INSERT INTO audit_log (who, table_name, record_id, before_json, after_json) VALUES (@who, 'reo_crew_members', @id, @before, @after)");
     await tx.commit();
-    boardCache = null;
-    return { jobs: Object.keys(jobDates).length, items: items.length, entries: entries.length - skipped, skipped: skipped, issues: issues.length };
+    return { work_date: date, day: day, team_id: teamId, members: members };
+  } catch (e) {
+    try { await tx.rollback(); } catch (e2) { /* already rolled back */ }
+    throw e;
+  }
+}
+
+// ---------- import from the Reo Digital Planning Board (adds only: never replaces anything already in the app) ----------
+// Weeks already in the app are skipped, so entries made on the Plan screen are never overwritten.
+// Staff are added only for team-days that have none yet.
+async function importReoBoard(buffer, who) {
+  const weeks = await reader.readReoBoard(buffer);
+  const pool = await getPool();
+  const have = await pool.request().query('SELECT DISTINCT week_monday FROM reo_plan_entries');
+  const haveWeeks = {};
+  have.recordset.forEach(function (x) { haveWeeks[isoDate(x.week_monday)] = true; });
+  const result = { weeksAdded: [], weeksSkipped: [], weeksBlank: [], entries: 0, crewNames: 0 };
+  const entries = [];
+  const crew = [];
+  weeks.forEach(function (w) {
+    if (!w.week) return;
+    if (w.blank) { result.weeksBlank.push(w.week); return; } // blank template weeks: no entries, and their staff names are only placeholders
+    crew.push.apply(crew, w.crew);
+    if (haveWeeks[w.week]) { result.weeksSkipped.push(w.week); return; }
+    result.weeksAdded.push(w.week);
+    w.entries.forEach(function (e) { entries.push(e); });
+  });
+  const crewRows = [];
+  crew.forEach(function (c) {
+    c.members.forEach(function (m, i) { crewRows.push({ work_date: c.work_date, team_id: c.team_id, position: i + 1, name: m.name, labour: m.labour }); });
+  });
+  const tx = new sql.Transaction(pool);
+  await tx.begin();
+  try {
+    if (entries.length) {
+      const r = await new sql.Request(tx)
+        .input('j', sql.NVarChar(sql.MAX), JSON.stringify(entries))
+        .input('who', sql.NVarChar(200), who)
+        .query("INSERT INTO reo_plan_entries (week_monday, work_date, team_id, ref, budget_hours, source, source_cell, created_by, start_time, est_hours, actual_hours, rework_hours, reo_kg)" +
+          " SELECT week_monday, work_date, team_id, NULLIF(ref, ''), budget_hours, 'history', source_cell, @who, start_time, est_hours, actual_hours, rework_hours, reo_kg" +
+          " FROM OPENJSON(@j) WITH (week_monday DATE '$.week_monday', work_date DATE '$.work_date', team_id INT '$.team_id', ref NVARCHAR(100) '$.ref'," +
+          " budget_hours DECIMAL(8,2) '$.budget_hours', source_cell NVARCHAR(40) '$.source_cell', start_time TIME(0) '$.start_time'," +
+          " est_hours DECIMAL(8,2) '$.est_hours', actual_hours DECIMAL(8,2) '$.actual_hours', rework_hours DECIMAL(8,2) '$.rework_hours', reo_kg DECIMAL(12,2) '$.reo_kg');" +
+          ' SELECT @@ROWCOUNT AS n');
+      result.entries = r.recordset[0].n;
+    }
+    if (crewRows.length) {
+      const r = await new sql.Request(tx)
+        .input('j', sql.NVarChar(sql.MAX), JSON.stringify(crewRows))
+        .input('who', sql.NVarChar(200), who)
+        .query("INSERT INTO reo_crew_members (work_date, team_id, position, name, labour_hours, source, created_by)" +
+          " SELECT s.work_date, s.team_id, s.position, s.name, s.labour, 'history', @who" +
+          " FROM OPENJSON(@j) WITH (work_date DATE '$.work_date', team_id INT '$.team_id', position INT '$.position', name NVARCHAR(100) '$.name', labour DECIMAL(6,2) '$.labour') AS s" +
+          ' WHERE NOT EXISTS (SELECT 1 FROM reo_crew_members c WHERE c.work_date = s.work_date AND c.team_id = s.team_id);' +
+          ' SELECT @@ROWCOUNT AS n');
+      result.crewNames = r.recordset[0].n;
+    }
+    await new sql.Request(tx)
+      .input('who', sql.NVarChar(200), who)
+      .input('after', sql.NVarChar(sql.MAX), JSON.stringify(result))
+      .query("INSERT INTO audit_log (who, table_name, record_id, after_json) VALUES (@who, 'reo_import', 'reo workbook', @after)");
+    await tx.commit();
+    return result;
   } catch (e) {
     try { await tx.rollback(); } catch (e2) { /* already rolled back */ }
     throw e;
@@ -771,12 +903,22 @@ const BASE_CSS =
   '.main{padding:24px 28px 40px}' +
   '.card{background:#fff;border:1px solid #E3E4E6;border-radius:16px;padding:22px}' +
   'table.kv{border-collapse:collapse}table.kv td,table.kv th{padding:6px 12px;border-bottom:1px solid #eee;text-align:left;font-weight:400}table.kv th{font-weight:500}' +
-  '.ok{color:#166534}.bad{color:#B91C1C}' +
+  '.ok{color:#166534}.bad{color:#B91C1C}.muted{color:#6B7280}' +
   'button,input,select{font-family:inherit}button{cursor:pointer}' +
-  'button:focus-visible,input:focus,select:focus,a:focus-visible{outline:2px solid #253C5A;outline-offset:2px}';
+  'button:focus-visible,input:focus,select:focus,a:focus-visible{outline:2px solid #253C5A;outline-offset:2px}' +
+  '.top .whobox{font-size:12px;color:#6B6E73;display:flex;align-items:center;gap:6px}' +
+  '.top .whobox input{font-size:13px;padding:6px 10px;border:1px solid #C6C7C9;border-radius:999px;width:130px}';
+
+// The name box in the header: there's no sign-in yet, so people say who they are and every change is logged under that name.
+const WHO_SCRIPT =
+  '<script>(function(){var k="reoPlannerName",i=document.getElementById("whoName"),v="";' +
+  'try{v=localStorage.getItem(k)||"";}catch(e){}i.value=v;' +
+  'i.addEventListener("change",function(){v=i.value.trim();try{localStorage.setItem(k,v);}catch(e){}});' +
+  'var f=window.fetch;window.fetch=function(u,o){o=o||{};o.headers=o.headers||{};if(v)o.headers["X-User-Name"]=encodeURIComponent(v);return f(u,o);};' +
+  '})();</script>';
 
 function page(title, active, body, extraHead) {
-  const links = [['/week', 'Week view'], ['/budget', 'Budget view'], ['/status', 'Status'], ['/load', 'Load data'], ['/', 'Plan']];
+  const links = [['/board', 'Board view'], ['/week', 'Week view'], ['/budget', 'Budget view'], ['/status', 'Status'], ['/load', 'Load data'], ['/', 'Plan']];
   let nav = '';
   links.forEach(function (l) {
     const cls = (l[0] === '/' ? 'cta' : '') + (l[0] === active ? ' on' : '');
@@ -785,21 +927,50 @@ function page(title, active, body, extraHead) {
   return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<title>' + esc(title) + ' · Reo Planner · Precast HQ</title>' + FONT_LINK + '<style>' + BASE_CSS + '</style>' + (extraHead || '') + '</head><body>' +
     '<header class="top"><a href="/" aria-label="Reo Planner home"><img class="logo" src="/logo.png" alt="Precast HQ"></a>' +
-    '<div class="app">Reo Planner<span>Demo</span></div><nav aria-label="Pages">' + nav + '</nav></header>' +
+    '<div class="app">Reo Planner<span>' + (IS_TEST_DB ? 'Test database' : 'Precast HQ') + '</span></div>' +
+    '<label class="whobox">Your name <input id="whoName" autocomplete="name" placeholder="e.g. Emerson" maxlength="60"></label>' +
+    '<nav aria-label="Pages">' + nav + '</nav></header>' + WHO_SCRIPT +
     '<main class="main">' + body + '</main></body></html>';
+}
+
+function nzTime(d) {
+  if (!d) return '–';
+  return new Date(d).toLocaleString('en-NZ', { timeZone: 'Pacific/Auckland', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 }
 
 async function statusPage() {
   try {
     const s = await getStatus();
+    const b = await getBoardStatus();
     const fmt = function (d) { return d ? isoDate(d) : '-'; };
-    return page('Status', '/status', '<div class="card" style="max-width:760px"><h1 style="margin-top:0">Status</h1>' +
-      '<p class="ok">Database ' + esc(dbConfig.database) + ' connected.</p>' +
+    let runs = '';
+    b.runs.forEach(function (r) {
+      runs += '<tr><td>' + esc(nzTime(r.started_at)) + '</td><td class="' + (r.result === 'ok' ? 'ok' : (r.result === 'failed' ? 'bad' : '')) + '">' + esc(r.result || '') + '</td>' +
+        '<td>' + (r.rows_loaded === null ? '' : r.rows_loaded) + '</td><td>' + (r.rows_flagged === null ? '' : r.rows_flagged) + '</td><td>' + esc(r.note || '') + '</td></tr>';
+    });
+    let issues = '';
+    b.issues.forEach(function (i) {
+      issues += '<tr><td>' + esc(fmt(i.cast_date)) + '</td><td>' + esc(i.cell) + '</td><td>' + esc(i.reason) + '</td><td>' + esc(i.contents) + '</td></tr>';
+    });
+    return page('Status', '/status', '<div class="card" style="max-width:980px"><h1 style="margin-top:0">Status</h1>' +
+      '<p class="ok">Database ' + esc(dbConfig.database) + ' connected.' + (IS_TEST_DB ? ' This is the <b>test</b> database.' : '') + '</p>' +
       '<table class="kv"><tr><th>Reo teams</th><td>' + s.teams + '</td></tr>' +
       '<tr><th>Jobs</th><td>' + s.jobs + '</td></tr>' +
-      '<tr><th>Production Board items</th><td>' + s.items + ' (' + fmt(s.first_cast) + ' to ' + fmt(s.last_cast) + ')</td></tr>' +
+      '<tr><th>Production Board panels</th><td>' + s.items + ' (' + fmt(s.first_cast) + ' to ' + fmt(s.last_cast) + ')</td></tr>' +
       '<tr><th>Reo Planner entries</th><td>' + s.entries + ' across ' + s.weeks + ' weeks</td></tr>' +
-      '<tr><th>Changes logged</th><td>' + s.changes + '</td></tr></table></div>');
+      '<tr><th>Team-days with staff</th><td>' + s.crew_days + '</td></tr>' +
+      '<tr><th>Changes logged</th><td>' + s.changes + '</td></tr></table>' +
+      '<h2 style="font-size:18px;margin:26px 0 6px">Production Board</h2>' +
+      '<p style="margin:0 0 8px">' + (b.source === 'sharepoint'
+        ? 'Read from SharePoint every ' + b.everyMinutes + ' minutes (only when the file has changed). Read only.'
+        : 'Not linked to SharePoint yet. Refreshed from an uploaded copy on <a href="/load">Load data</a>.') + '</p>' +
+      (b.lastAutoError ? '<p class="bad">Last automatic refresh failed (' + esc(nzTime(b.lastAutoError.at)) + '): ' + esc(b.lastAutoError.message) + '</p>' : '') +
+      '<p style="margin:0 0 8px">Last good refresh: <b>' + esc(b.lastOk ? nzTime(b.lastOk.finished_at) : 'never') + '</b>' +
+      (b.lastOk && b.lastOk.workbook_modified ? ' · workbook last saved ' + esc(nzTime(b.lastOk.workbook_modified)) : '') + '</p>' +
+      '<div style="overflow-x:auto"><table class="kv" style="font-size:13px"><tr><th>Started</th><th>Result</th><th>Panels</th><th>Flagged</th><th>Note</th></tr>' + (runs || '<tr><td colspan="5">No refreshes yet.</td></tr>') + '</table></div>' +
+      '<h2 style="font-size:16px;margin:22px 0 6px">Rows on the board that couldn\'t be read</h2>' +
+      '<div style="overflow-x:auto"><table class="kv" style="font-size:13px"><tr><th>Cast date</th><th>Cell</th><th>Problem</th><th>What\'s in it</th></tr>' + (issues || '<tr><td colspan="4">None.</td></tr>') + '</table></div>' +
+      '</div>');
   } catch (e) {
     return page('Status', '/status', '<div class="card"><h1 style="margin-top:0">Status</h1><p class="bad">Database problem: ' + esc(e.message) + '</p></div>');
   }
@@ -1082,6 +1253,24 @@ async function budgetPage(query) {
   return page('Budget view', '/budget', body, css);
 }
 
+async function boardPage(query) {
+  const plan = await getPlan((query.get('week') || '').trim());
+  if (!plan.week) return page('Board view', '/board', '<div class="card">No weeks loaded yet.</div>');
+  let day = query.has('day') ? Number(query.get('day')) : -1;
+  if (!(day >= 0 && day <= 5)) {
+    // Default: today if it's in this week, otherwise the first day with something planned
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Pacific/Auckland' });
+    const d = dayDiff(today, plan.week);
+    day = d >= 0 && d <= 5 ? d : 0;
+    if (!query.has('week') && !(d >= 0 && d <= 5)) {
+      const first = plan.entries.map(function (e) { return e.day; }).sort()[0];
+      if (first !== undefined && first <= 5) day = first;
+    }
+  }
+  const out = boardView.renderBoard(plan, day);
+  return page('Board view', '/board', out.body, out.css);
+}
+
 function planPage() {
   const css = '<style>' + CHIP_CSS +
     '.cols{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start}' +
@@ -1118,6 +1307,8 @@ function planPage() {
     '.toast.err{background:#B91C1C}' +
     '.flag{display:flex;gap:8px;align-items:center;padding:8px 6px;border:none;border-bottom:1px solid #F0F1F3;font-size:13px;width:100%;background:none;text-align:left;color:#1F2328}' +
     '.flag:hover{background:#F9FAFB}' +
+    '.crow{display:flex;gap:6px;align-items:center;margin-bottom:6px}.crow input{padding:8px 10px;border:1px solid #D1D5DB;border-radius:8px;font-size:14px;font-family:inherit;box-sizing:border-box}' +
+    '.crow .cn{flex:1;min-width:0}.crow .cl{width:84px}.crow button{min-height:36px;padding:4px 10px}' +
     '</style>';
   const body =
     '<div class="cols">' +
@@ -1137,6 +1328,9 @@ function planPage() {
     '  <div id="selBox"></div>' +
     '</section>' +
     '<aside class="right">' +
+    '  <div class="card" id="crew"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px"><h2 style="margin:0;font-size:15px" id="crewLabel">Staff</h2><a href="/board" id="boardLink" style="font-size:13px;white-space:nowrap">Board view</a></div>' +
+    '    <p style="margin:6px 0 10px;font-size:12px;color:#4B5563">Who is on this team this day. The Board view splits budget hours between them. Labour hours come from BioTime.</p>' +
+    '    <div id="crewBox"></div></div>' +
     '  <div class="card"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px"><h2 style="margin:0;font-size:17px" id="dtLabel"></h2><span style="font-size:13px;color:#4B5563" id="dtTotal"></span></div>' +
     '    <div id="entries" style="margin-top:12px;display:flex;flex-direction:column;gap:8px"></div></div>' +
     '  <div class="card"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px"><h2 style="margin:0;font-size:15px">This week vs the Production Board</h2><a href="/week" id="weekLink" style="font-size:13px;white-space:nowrap">Week view</a></div>' +
@@ -1147,23 +1341,38 @@ function planPage() {
 }
 
 function loadPage() {
-  return page('Load data', '/load', '<div class="card" style="max-width:760px"><h1 style="margin-top:0">Load history</h1>' +
-    '<p>Choose the three files: <b>production_items.csv</b>, <b>reo_plan_entries.csv</b> and <b>sync_issues.csv</b>. ' +
-    'This replaces all history <b>and every entry made on the Plan screen</b>.</p>' +
-    '<p><input type="file" id="files" multiple accept=".csv"></p>' +
-    '<p><button id="go" style="background:#253C5A;color:#fff;border:none;border-radius:999px;padding:10px 22px;font-size:14px">Load</button></p><p id="msg"></p></div>' +
+  const sp = boardSource() === 'sharepoint';
+  const card = 'background:#fff;border:1px solid #E3E4E6;border-radius:16px;padding:22px;max-width:760px;margin-bottom:18px';
+  const btn = 'background:#253C5A;color:#fff;border:none;border-radius:999px;padding:10px 22px;font-size:14px;min-height:44px';
+  return page('Load data', '/load',
+    '<h1 style="margin:0 0 16px;font-size:24px">Load data</h1>' +
+    '<section style="' + card + '"><h2 style="margin-top:0;font-size:18px">Production Board</h2>' +
+    '<p>Budgets come from the Production Board. The app only reads it; it never changes the workbook. Refreshing keeps every Reo Planner entry.</p>' +
+    (sp ? '<p>Linked to SharePoint: it refreshes on its own every few minutes. To refresh now:</p><p><button id="spGo" style="' + btn + '">Refresh from SharePoint now</button></p>'
+      : '<p class="muted">Not linked to SharePoint yet (waiting for the admin approval). Until then, upload a copy.</p>' +
+        (process.env.BOARD_SHAREPOINT_URL ? '<p><button id="spGo" style="' + btn + ';background:#fff;color:#253C5A;border:1px solid #C6C7C9">Try SharePoint now (test)</button></p>' : '')) +
+    '<p><label for="pbFile"><b>Upload a copy</b> (Production Board_2023.xlsx)</label><br><input type="file" id="pbFile" accept=".xlsx"></p>' +
+    '<p><button id="pbGo" style="' + btn + '">Refresh from this file</button></p><p id="pbMsg" role="status"></p></section>' +
+    '<section style="' + card + '"><h2 style="margin-top:0;font-size:18px">Reo Digital Planning Board (history and staff)</h2>' +
+    '<p>Adds the weeks from the workbook that aren\'t in the app yet, and the staff on each team each day. ' +
+    '<b>Weeks already in the app are skipped</b>, so nothing entered on the Plan screen is ever overwritten. Staff are only added where a team-day has none.</p>' +
+    '<p><label for="reoFile"><b>Choose the workbook</b> (Reo_Digital_Planning_Board_2026.xlsx)</label><br><input type="file" id="reoFile" accept=".xlsx"></p>' +
+    '<p><button id="reoGo" style="' + btn + '">Import</button></p><p id="reoMsg" role="status"></p></section>' +
     '<script>' +
-    'document.getElementById("go").onclick=async function(){' +
-    ' var m=document.getElementById("msg");var f=document.getElementById("files").files;var body={};' +
-    ' for(var i=0;i<f.length;i++){var n=f[i].name.toLowerCase();var t=await f[i].text();' +
-    '  if(n.indexOf("production_items")>=0)body.production_items=t;' +
-    '  else if(n.indexOf("reo_plan_entries")>=0)body.reo_plan_entries=t;' +
-    '  else if(n.indexOf("sync_issues")>=0)body.sync_issues=t;}' +
-    ' m.textContent="Loading...";' +
-    ' var r=await fetch("/load",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});' +
-    ' var j=await r.json();' +
-    ' m.innerHTML=j.ok?"<span class=ok>Loaded: "+j.result.jobs+" jobs, "+j.result.items+" Production Board items, "+j.result.entries+" Reo Planner entries, "+j.result.issues+" flagged rows.</span> <a href=/status>See status</a>":"<span class=bad>"+j.error+"</span>";' +
-    '};</script>');
+    'function show(id,ok,html){document.getElementById(id).innerHTML="<span class="+(ok?"ok":"bad")+">"+html+"</span>";}' +
+    'function boardMsg(r){return r.unchanged?"No change since the last refresh.":"Done: "+r.panels+" panels on the board ("+r.added+" new, "+r.changed+" changed or removed), "+r.flagged+" rows couldn\'t be read. <a href=/status>See status</a>";}' +
+    'async function send(url,body){var r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/octet-stream"},body:body});return r.json();}' +
+    'document.getElementById("pbGo").onclick=async function(){var f=document.getElementById("pbFile").files[0];if(!f){show("pbMsg",false,"Choose the file first.");return;}' +
+    ' document.getElementById("pbMsg").textContent="Reading the Production Board…";' +
+    ' try{var j=await send("/api/board/upload?name="+encodeURIComponent(f.name),f);if(j.ok)show("pbMsg",true,boardMsg(j.result));else show("pbMsg",false,j.error);}catch(e){show("pbMsg",false,e.message);}};' +
+    'var sp=document.getElementById("spGo");if(sp)sp.onclick=async function(){document.getElementById("pbMsg").textContent="Reading from SharePoint…";' +
+    ' try{var j=await send("/api/board/refresh","");if(j.ok)show("pbMsg",true,boardMsg(j.result));else show("pbMsg",false,j.error);}catch(e){show("pbMsg",false,e.message);}};' +
+    'document.getElementById("reoGo").onclick=async function(){var f=document.getElementById("reoFile").files[0];if(!f){show("reoMsg",false,"Choose the file first.");return;}' +
+    ' document.getElementById("reoMsg").textContent="Reading the workbook…";' +
+    ' try{var j=await send("/api/reo/import",f);if(!j.ok){show("reoMsg",false,j.error);return;}var r=j.result;' +
+    '  show("reoMsg",true,"Done: "+r.entries+" entries added from "+r.weeksAdded.length+" weeks"+(r.weeksSkipped.length?" ("+r.weeksSkipped.length+" weeks already in the app, skipped)":"")+", "+r.crewNames+" staff names added. <a href=/board>Open the Board view</a>");' +
+    ' }catch(e){show("reoMsg",false,e.message);}};' +
+    '</script>');
 }
 
 // ---------- server ----------
@@ -1172,10 +1381,14 @@ function sendJson(res, code, obj) {
   res.end(JSON.stringify(obj));
 }
 
-http.createServer(async function (req, res) {
+const server = http.createServer(async function (req, res) {
   const url = req.url.split('?')[0];
   const query = new URLSearchParams(req.url.split('?')[1] || '');
-  const who = req.headers['x-ms-client-principal-name'] || 'Glenn (demo)';
+  let who = req.headers['x-ms-client-principal-name'] || '';
+  if (!who && req.headers['x-user-name']) {
+    try { who = decodeURIComponent(String(req.headers['x-user-name'])).trim().slice(0, 60); } catch (e) { who = ''; }
+  }
+  if (!who) who = 'Not named';
   try {
     // API
     if (url === '/api/plan' && req.method === 'GET') {
@@ -1217,9 +1430,27 @@ http.createServer(async function (req, res) {
       sendJson(res, 200, { ok: true, result: await deleteEntry(Number(m[1]), who) });
       return;
     }
-    if (req.method === 'POST' && url === '/load') {
-      const body = JSON.parse(await readBody(req, 10 * 1024 * 1024));
-      sendJson(res, 200, { ok: true, result: await loadHistory(body, who) });
+    if (url === '/api/crew' && req.method === 'PUT') {
+      const d = JSON.parse(await readBody(req, 100000));
+      sendJson(res, 200, { ok: true, result: await setCrew(d, who) });
+      return;
+    }
+    if (url === '/api/board/upload' && req.method === 'POST') {
+      const buf = await readBuffer(req, 60 * 1024 * 1024);
+      sendJson(res, 200, { ok: true, result: await syncBoard(buf, { source: 'file', name: query.get('name') || '' }, who) });
+      return;
+    }
+    if (url === '/api/board/refresh' && req.method === 'POST') {
+      sendJson(res, 200, { ok: true, result: await refreshFromSharePoint(who) });
+      return;
+    }
+    if (url === '/api/board/status' && req.method === 'GET') {
+      sendJson(res, 200, { ok: true, result: await getBoardStatus() });
+      return;
+    }
+    if (url === '/api/reo/import' && req.method === 'POST') {
+      const buf = await readBuffer(req, 60 * 1024 * 1024);
+      sendJson(res, 200, { ok: true, result: await importReoBoard(buf, who) });
       return;
     }
     if (url === '/logo.png') {
@@ -1237,6 +1468,7 @@ http.createServer(async function (req, res) {
     if (url === '/') html = planPage();
     else if (url === '/week' || url === '/planner') html = await weekPage(query);
     else if (url === '/budget') html = await budgetPage(query);
+    else if (url === '/board') html = await boardPage(query);
     else if (url === '/status') html = await statusPage();
     else if (url === '/load') html = loadPage();
     else { res.writeHead(404); res.end('Not found'); return; }
@@ -1245,4 +1477,11 @@ http.createServer(async function (req, res) {
   } catch (e) {
     sendJson(res, 400, { ok: false, error: e.message });
   }
-}).listen(process.env.PORT || 8080);
+});
+
+if (require.main === module) {
+  server.listen(process.env.PORT || 8080);
+  startBoardTimer();
+}
+
+module.exports = { server: server, renderPlanPage: planPage, statusPage: statusPage, loadPage: loadPage };

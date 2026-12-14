@@ -1,6 +1,6 @@
 {
-  "name": "precast-reo-demo",
-  "version": "0.1.0",
+  "name": "precast-reo-planner",
+  "version": "0.2.0",
   "private": true,
   "scripts": {
     "start": "node server.js"
@@ -10,6 +10,8 @@
   },
   "dependencies": {
     "mssql": "^12.8.4",
-    "exceljs": "^4.4.0"
+    "exceljs": "^4.4.0",
+    "jszip": "^3.10.1",
+    "saxes": "^5.0.1"
   }
 }

@@ -1,5 +1,5 @@
 // Reo Planner: Plan screen (runs in the browser).
-// Talks to the app's API: /api/plan, /api/search, /api/entries.
+// Talks to the app's API: /api/plan, /api/search, /api/entries, /api/crew.
 (function () {
   var DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   var params = new URLSearchParams(location.search);
@@ -13,7 +13,8 @@
     q: '',
     search: null,
     sel: null,
-    busy: false
+    busy: false,
+    crewEdit: null
   };
 
   function $(id) { return document.getElementById(id); }
@@ -60,6 +61,7 @@
     var u = '/?week=' + S.week + '&day=' + S.day + '&team=' + S.team + (S.openId ? '&entry=' + S.openId : '');
     history.replaceState(null, '', u);
     $('weekLink').href = '/week?week=' + S.week;
+    $('boardLink').href = '/board?week=' + S.week + '&day=' + S.day;
   }
 
   // ---------- loading ----------
@@ -106,6 +108,7 @@
     renderTeams();
     renderEntries();
     renderFlags();
+    renderCrew();
     renderSel();
     $('searchLbl').textContent = '3 · Panel (from the Production Board, ' + (deptOf(S.team) === 'C&B' ? 'Cut & Bend' : 'Steel Fixing') + ' hours)';
   }
@@ -316,9 +319,43 @@
     renderFlags.list = list;
   }
 
+  // ---------- staff on this team this day ----------
+  function crewFor(day, team) {
+    var c = (S.plan.crew || []).filter(function (x) { return x.day === day && x.team_id === team; })[0];
+    return c ? c.members : [];
+  }
+
+  function renderCrew() {
+    $('crewLabel').textContent = 'Staff · ' + dayLabel(S.day) + ' · ' + teamName(S.team);
+    if (!S.crewEdit) S.crewEdit = crewFor(S.day, S.team).map(function (m) { return { name: m.name, labour: m.labour }; });
+    var list = S.crewEdit;
+    var html = '';
+    list.forEach(function (m, i) {
+      html += '<div class="crow"><input class="cn" data-crew-name="' + i + '" value="' + esc(m.name) + '" placeholder="Name" aria-label="Name ' + (i + 1) + '" maxlength="100">' +
+        '<input class="cl" data-crew-labour="' + i + '" type="number" step="0.25" min="0" max="24" inputmode="decimal" value="' + esc(m.labour === null || m.labour === undefined ? '' : m.labour) + '" placeholder="Labour hrs" aria-label="Labour hours for ' + esc(m.name || 'person ' + (i + 1)) + '">' +
+        '<button class="btn2" data-crew-del="' + i + '" aria-label="Remove ' + esc(m.name || 'person') + '">✕</button></div>';
+    });
+    if (!list.length) html += '<div style="color:#92400E;font-size:13px;margin-bottom:8px">No staff set. Budget hours won\'t be split on the Board view.</div>';
+    var n = list.filter(function (m) { return String(m.name || '').trim(); }).length;
+    html += '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn2" id="crewAdd">+ Add person</button>' +
+      '<button class="btn" id="crewSave" style="padding:8px 18px;min-height:40px">Save staff</button>' +
+      '<span style="font-size:12px;color:#4B5563">' + (n ? n + (n === 1 ? ' person: budget not split' : ' people: budget split ' + n + ' ways') : '') + '</span></div>';
+    $('crewBox').innerHTML = html;
+  }
+
+  function saveCrew() {
+    if (S.busy) return;
+    S.busy = true;
+    api('PUT', '/api/crew', { week: S.week, day: S.day, team_id: S.team, members: S.crewEdit }).then(function (r) {
+      toast('Staff saved for ' + dayLabel(S.day) + ' · ' + teamName(S.team) + ' (' + r.members.length + '). Change logged.');
+      S.crewEdit = null;
+      return loadPlan();
+    }).catch(function (e) { toast(e.message, true); }).then(function () { S.busy = false; });
+  }
+
   // ---------- actions ----------
   function setDayTeam(day, team) {
-    S.day = day; S.team = team; S.openId = null; S.confirmDel = null;
+    S.day = day; S.team = team; S.openId = null; S.confirmDel = null; S.crewEdit = null;
     var deptChanged = S.sel && S.sel !== 'noref' && S.search && S.search.dept !== deptOf(team);
     if (deptChanged) S.sel = null;
     renderAll();
@@ -326,7 +363,7 @@
   }
 
   function changeWeek(w) {
-    S.week = w; S.openId = null; S.sel = null; S.search = null; S.confirmDel = null;
+    S.week = w; S.openId = null; S.sel = null; S.search = null; S.confirmDel = null; S.crewEdit = null;
     loadPlan().then(runSearch).catch(function (e) { toast(e.message, true); });
   }
 
@@ -378,6 +415,9 @@
     if (b.id === 'noRef') { S.sel = 'noref'; renderResults(); renderSel(); $('n_budget').focus(); return; }
     if (b.id === 'cancelSel') { S.sel = null; renderResults(); renderSel(); return; }
     if (b.id === 'addBtn') { addEntry(); return; }
+    if (b.id === 'crewAdd') { S.crewEdit.push({ name: '', labour: null }); renderCrew(); var ins = document.querySelectorAll('[data-crew-name]'); if (ins.length) ins[ins.length - 1].focus(); return; }
+    if (b.id === 'crewSave') { saveCrew(); return; }
+    if (b.dataset.crewDel !== undefined) { S.crewEdit.splice(Number(b.dataset.crewDel), 1); renderCrew(); return; }
     if (b.id === 'prevWeek' || b.id === 'nextWeek') {
       var i = S.plan.weeks.indexOf(S.week) + (b.id === 'prevWeek' ? -1 : 1);
       if (i >= 0 && i < S.plan.weeks.length) changeWeek(S.plan.weeks[i]);
@@ -392,7 +432,7 @@
     if (b.dataset.flag !== undefined) {
       var g = renderFlags.list[Number(b.dataset.flag)];
       var w = g.where[0];
-      S.day = w.day; S.team = w.team_id; S.openId = w.id; S.confirmDel = null;
+      S.day = w.day; S.team = w.team_id; S.openId = w.id; S.confirmDel = null; S.crewEdit = null;
       renderAll(); runSearch();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -400,9 +440,15 @@
 
   $('week').addEventListener('change', function () { changeWeek(this.value); });
   $('search').addEventListener('input', function () { S.q = this.value; runSearch(); });
+  document.addEventListener('input', function (ev) {
+    var t = ev.target;
+    if (t.dataset && t.dataset.crewName !== undefined) S.crewEdit[Number(t.dataset.crewName)].name = t.value;
+    if (t.dataset && t.dataset.crewLabour !== undefined) S.crewEdit[Number(t.dataset.crewLabour)].labour = t.value;
+  });
   document.addEventListener('keydown', function (ev) {
     if (ev.key === 'Enter' && ev.target && ev.target.id && ev.target.id.indexOf('n_') === 0) { ev.preventDefault(); addEntry(); }
     if (ev.key === 'Enter' && ev.target && ev.target.id && ev.target.id.indexOf('e_') === 0 && S.openId) { ev.preventDefault(); saveEntry(S.openId); }
+    if (ev.key === 'Enter' && ev.target && ev.target.dataset && (ev.target.dataset.crewName !== undefined || ev.target.dataset.crewLabour !== undefined)) { ev.preventDefault(); saveCrew(); }
   });
 
   loadPlan().then(runSearch).catch(function (e) { toast(e.message, true); });
