@@ -32,7 +32,8 @@ Last updated: 15 Dec 2026, 10:00am.
 ## Over-budget approvals (built 15 Dec, Glenn's design for Paul)
 - Paul's problem: Emerson plans hours beyond the Production Board budget. Fix: Emerson plans in the app; budget comes from the live Production Board.
 - Over budget still **saves** (Emerson's workflow doesn't change) but the Ref shows **red, UNAPPROVED** on the Plan screen, Board (bar + banner, also on the printout), Week and Budget views. A request goes to `/approve` automatically; Emerson can add a reason.
-- Paul approves or declines on `/approve?key=...`. The key is the app setting `APPROVER_KEY` (Glenn sets it in Azure; never in the repo). Without the key the page is view only. Optional `APPROVER_NAME` (default Paul).
+- Paul approves or declines on `/approve` after entering a **4-digit PIN** (Glenn's call, 15 Dec). The PIN is the app setting `APPROVER_PIN` (Glenn sets it in Azure; never in the repo). The device then stays signed in for 90 days. 5 wrong PINs lock PIN entry for 15 minutes. Without the PIN the page is view only. Optional `APPROVER_NAME` (default Paul).
+- A 4-digit PIN is light security; fine while the data isn't sensitive. Move approval to Paul's Microsoft sign-in later.
 - Approved: blue, "Approved over budget", covers up to the hours approved. More hours later: a new request. Declined: stays red until back within budget or a new reason. Back within budget: pending request withdrawn.
 - Table `budget_requests`; named functions `syncBudgetRequest`, `getRequests`, `decideRequest`; every change in `audit_log` (table `budget_requests`). History weeks from the workbook aren't asked about.
 - Email alert to Paul: not built (later).

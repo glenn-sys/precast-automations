@@ -7,7 +7,7 @@
 //   /budget    Budget view (Paul): every panel in a week, planned vs Production Board budget, by job, Export to Excel
 //   /status    Database and Production Board status
 //   /load      Refresh the Production Board from a file or SharePoint; import history and staff from the Reo workbook
-//   /approve   Approvals: over-budget requests. View only, except with Paul's link (?key=) which shows Approve / Decline
+//   /approve   Approvals: over-budget requests. View only, until Paul enters his 4-digit PIN (APPROVER_PIN setting) on that device
 // API (the screens use these; the AI agent can use the same named functions later):
 //   GET    /api/plan?week=YYYY-MM-DD           week entries + budget checks + staff
 //   GET    /api/trends?weeks=N                 trends (0 = all weeks)
@@ -21,8 +21,8 @@
 //   POST   /api/board/refresh                  refresh the Production Board from SharePoint now
 //   POST   /api/reo/import                     import history entries and staff from the Reo workbook (body = the file)
 //   GET    /api/requests                       over-budget requests waiting for Paul, plus recent decisions
-//   POST   /api/requests/:id/decide            Paul approves or declines ({ decision, note, key }); only his key works
-// Over budget (15 Dec): entries still save, but stay UNAPPROVED (red) until Paul approves on /approve?key=... (APPROVER_KEY setting).
+//   POST   /api/requests/:id/decide            Paul approves or declines ({ decision, note, pin }); needs Paul's PIN or his signed-in device
+// Over budget (15 Dec): entries still save, but stay UNAPPROVED (red) until Paul approves on /approve with his PIN (APPROVER_PIN setting).
 // Every add, change and remove is written to audit_log. Nothing ever writes to a workbook.
 // The app reaches the database with its own Azure identity (no password).
 const http = require('http');
@@ -407,14 +407,41 @@ async function syncAfterSave(week, dept, ref, who, reason, budgetChanged) {
   }
 }
 
-// Paul's link: /approve?key=... The key lives only in the app setting APPROVER_KEY (set in Azure, never in this repo).
-function isApprover(key) {
-  const want = process.env.APPROVER_KEY || '';
-  if (!want || !key) return false;
-  const crypto = require('crypto');
-  const a = crypto.createHash('sha256').update(String(key)).digest();
-  const b = crypto.createHash('sha256').update(want).digest();
-  return crypto.timingSafeEqual(a, b);
+// Paul approves with a 4-digit PIN (Glenn, 15 Dec). The PIN lives only in the app setting APPROVER_PIN (set in Azure,
+// never in this repo). Entering it on /approve keeps that device signed in (a cookie holding a hash, not the PIN).
+// After 5 wrong PINs, PIN entry is locked for 15 minutes.
+const crypto = require('crypto');
+const PIN_LOCK = { wrong: 0, until: 0 };
+
+function approverPin() { return String(process.env.APPROVER_PIN || ''); }
+function approverToken() { return crypto.createHash('sha256').update('reo-approver|' + approverPin()).digest('hex'); }
+function same(a, b) {
+  const x = crypto.createHash('sha256').update(String(a)).digest();
+  const y = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(x, y);
+}
+
+// Checks a PIN typed in; counts wrong tries.
+function checkPin(pin) {
+  if (!approverPin()) throw new Error('Approvals are not switched on yet: the APPROVER_PIN setting hasn\'t been added in Azure.');
+  if (Date.now() < PIN_LOCK.until) throw new Error('Too many wrong PINs. Try again in 15 minutes.');
+  if (same(String(pin || '').trim(), approverPin())) { PIN_LOCK.wrong = 0; return true; }
+  PIN_LOCK.wrong++;
+  if (PIN_LOCK.wrong >= 5) { PIN_LOCK.wrong = 0; PIN_LOCK.until = Date.now() + 15 * 60000; throw new Error('Too many wrong PINs. Try again in 15 minutes.'); }
+  throw new Error('Wrong PIN.');
+}
+
+// The signed-in cookie (or a PIN, for the API).
+function isApprover(cred) {
+  if (!approverPin() || !cred) return false;
+  if (cred.token) return same(cred.token, approverToken());
+  if (cred.pin) return checkPin(cred.pin);
+  return false;
+}
+
+function cookieToken(req) {
+  const m = String(req.headers.cookie || '').match(/(?:^|;\s*)reo_apv=([a-f0-9]{64})/);
+  return m ? m[1] : '';
 }
 
 // Named function: requests waiting for Paul, plus the latest decisions.
@@ -435,8 +462,8 @@ async function getRequests() {
 }
 
 // Named function: Paul approves or declines a pending request. Only his key can do this.
-async function decideRequest(id, decision, note, key) {
-  if (!isApprover(key)) throw new Error('Only Paul\'s approval link can approve or decline.');
+async function decideRequest(id, decision, note, cred) {
+  if (!isApprover(cred)) throw new Error('Only ' + APPROVER_NAME + ' can approve or decline: enter the PIN first.');
   if (decision !== 'approve' && decision !== 'decline') throw new Error('Choose approve or decline.');
   const pool = await getPool();
   const r = await pool.request().input('id', sql.Int, id).query('SELECT * FROM budget_requests WHERE id = @id');
@@ -1600,15 +1627,13 @@ function planPage() {
   return page('Plan', '/', body, css);
 }
 
-// Approvals: everyone can see what's waiting; only Paul's link (/approve?key=...) shows the Approve and Decline buttons.
-async function approvePage(query, flash) {
-  const key = query.get('key') || '';
-  const paul = isApprover(key);
-  const setUp = !!process.env.APPROVER_KEY;
+// Approvals: everyone can see what's waiting; Approve and Decline show only once Paul has entered his PIN on this device.
+async function approvePage(paul, flash) {
+  const setUp = !!approverPin();
   const teams = {};
   (await getTeams()).forEach(function (t) { teams[t.id] = t.name; });
   const r = await getRequests();
-  const self = '/approve' + (paul ? '?key=' + encodeURIComponent(key) : '');
+  const self = '/approve';
 
   let pend = '';
   r.pending.forEach(function (q) {
@@ -1652,13 +1677,21 @@ async function approvePage(query, flash) {
     '.act .ok{background:#166534}.act .no{background:#B91C1C}' +
     '.who{border-radius:10px;padding:10px 14px;font-size:14px}.who.p{background:#DCFCE7;color:#14532D}.who.v{background:#F3F4F6;color:#374151}' +
     '.flash{border-radius:10px;padding:10px 14px;font-size:14px;background:#DBEAFE;color:#1E3A8A}.flash.bad{background:#FEE2E2;color:#7F1D1D}' +
+    '.pin{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:#F3F4F6;border-radius:10px;padding:12px 14px}.pin label{font-size:14px;font-weight:500}' +
+    '.pin input{width:110px;font-size:22px;letter-spacing:.4em;text-align:center;padding:8px;border:1px solid #9CA3AF;border-radius:10px}' +
+    '.pin button{background:#253C5A;color:#fff;border:none;border-radius:999px;padding:10px 22px;font-size:14px;min-height:44px}' +
+    '.linkbtn{background:none;border:none;color:#14532D;text-decoration:underline;font-size:14px;padding:0}' +
     'table.dz{border-collapse:collapse;width:100%;font-size:13px}table.dz th{text-align:left;font-weight:500;color:#4B5563;border-bottom:2px solid #253C5A;padding:6px 8px}' +
     'table.dz td{border-bottom:1px solid #EEF0F2;padding:6px 8px;vertical-align:top}table.dz .n{text-align:right;white-space:nowrap}' +
     '</style>';
   const banner = paul
-    ? '<div class="who p">Signed in with ' + esc(APPROVER_NAME) + '\'s approval link. Bookmark this page.</div>'
-    : '<div class="who v">' + (setUp ? 'View only. Only ' + esc(APPROVER_NAME) + '\'s approval link can approve or decline.'
-      : 'Approvals are not switched on yet: the APPROVER_KEY setting hasn\'t been added in Azure.') + '</div>';
+    ? '<div class="who p">Signed in as ' + esc(APPROVER_NAME) + ' on this device. <form method="post" action="/approve" style="display:inline">' +
+      '<button name="signout" value="1" class="linkbtn">Sign out</button></form></div>'
+    : (setUp
+      ? '<form method="post" action="/approve" class="pin"><label for="pin">' + esc(APPROVER_NAME) + ': enter your PIN to approve or decline</label>' +
+        '<input id="pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" required>' +
+        '<button>Enter</button></form><p class="muted" style="margin:6px 0 0;font-size:13px">Everyone else: view only.</p>'
+      : '<div class="who v">Approvals are not switched on yet: the APPROVER_PIN setting hasn\'t been added in Azure.</div>');
   const body = '<div class="wrapA">' +
     '<div class="card"><h1 style="margin:0 0 6px;font-size:24px">Approvals</h1>' +
     '<p style="margin:0 0 12px;color:#4B5563;font-size:14px">When planned hours for a panel go over its Production Board budget, the entries still save but stay red as UNAPPROVED until ' + esc(APPROVER_NAME) + ' approves them here. Declined ones stay red until the hours are brought back within budget.</p>' +
@@ -1794,20 +1827,35 @@ const server = http.createServer(async function (req, res) {
     const rq = url.match(/^\/api\/requests\/(\d+)\/decide$/);
     if (rq && req.method === 'POST') {
       const d = JSON.parse(await readBody(req, 20000));
-      sendJson(res, 200, { ok: true, result: await decideRequest(Number(rq[1]), d.decision, d.note, d.key) });
+      const cred = cookieToken(req) ? { token: cookieToken(req) } : { pin: d.pin };
+      sendJson(res, 200, { ok: true, result: await decideRequest(Number(rq[1]), d.decision, d.note, cred) });
       return;
     }
     if (url === '/approve' && req.method === 'POST') {
       const f = new URLSearchParams(await readBody(req, 20000));
+      const headers = { 'Content-Type': 'text/html; charset=utf-8' };
+      const cookie = 'reo_apv=%s; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=%m';
+      let paul = isApprover({ token: cookieToken(req) });
       let flash;
       try {
-        const out = await decideRequest(Number(f.get('id')), f.get('decision'), f.get('note'), query.get('key'));
-        flash = { msg: out.ref + ' (' + out.dept + ', week of ' + weekLabel(out.week) + '): ' + out.status + '.' };
+        if (f.get('signout')) {
+          headers['Set-Cookie'] = cookie.replace('%s', '').replace('%m', '0');
+          paul = false;
+          flash = { msg: 'Signed out on this device.' };
+        } else if (f.has('pin')) {
+          checkPin(f.get('pin'));
+          headers['Set-Cookie'] = cookie.replace('%s', approverToken()).replace('%m', String(60 * 60 * 24 * 90));
+          paul = true;
+          flash = { msg: 'PIN accepted. This device stays signed in for 90 days.' };
+        } else {
+          const out = await decideRequest(Number(f.get('id')), f.get('decision'), f.get('note'), { token: cookieToken(req) });
+          flash = { msg: out.ref + ' (' + out.dept + ', week of ' + weekLabel(out.week) + '): ' + out.status + '.' };
+        }
       } catch (e) {
         flash = { msg: e.message, bad: true };
       }
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(await approvePage(query, flash));
+      res.writeHead(200, headers);
+      res.end(await approvePage(paul, flash));
       return;
     }
     if (url === '/logo.png') {
@@ -1829,7 +1877,7 @@ const server = http.createServer(async function (req, res) {
     else if (url === '/trends') html = await trendsPage(query);
     else if (url === '/status') html = await statusPage();
     else if (url === '/load') html = loadPage();
-    else if (url === '/approve') html = await approvePage(query);
+    else if (url === '/approve') html = await approvePage(isApprover({ token: cookieToken(req) }));
     else { res.writeHead(404); res.end('Not found'); return; }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(html);
