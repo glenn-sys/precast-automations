@@ -1,13 +1,15 @@
 // Reo Planner app (Precast HQ). First live piece of the connected system.
 // Pages:
 //   /          Plan screen (Emerson): pick day, team and panel; budget comes from the Production Board
-//   /board     Board view: one day laid out like the workbook day tab (timeline, bars, staff, totals)
+//   /board     Board: one day on a 15-minute timeline (teams across, Budget/Est/Actual/Rework lanes, flags)
+//   /trends    Trends (Paul): budget vs actual by week, kg per hour, how each job ran, Actuals filled in, rework
 //   /week      Week view: whole week, all teams side by side, flags shown
 //   /budget    Budget view (Paul): every panel in a week, planned vs Production Board budget, by job, Export to Excel
 //   /status    Database and Production Board status
 //   /load      Refresh the Production Board from a file or SharePoint; import history and staff from the Reo workbook
 // API (the screens use these; the AI agent can use the same named functions later):
 //   GET    /api/plan?week=YYYY-MM-DD           week entries + budget checks + staff
+//   GET    /api/trends?weeks=N                 trends (0 = all weeks)
 //   GET    /api/search?week=&team=&q=          Production Board panels to pick from
 //   GET    /api/budget?week=&day=&dept=&show=  budget view (same data as /budget; /budget/export gives the Excel file)
 //   POST   /api/entries                        add an entry
@@ -25,6 +27,7 @@ const path = require('path');
 const sql = require('mssql');
 const reader = require('./board-reader');
 const boardView = require('./board-view');
+const trendsView = require('./trends-view');
 const { ensureSchema } = require('./schema');
 const sharepoint = require('./sharepoint');
 
@@ -918,7 +921,7 @@ const WHO_SCRIPT =
   '})();</script>';
 
 function page(title, active, body, extraHead) {
-  const links = [['/board', 'Board view'], ['/week', 'Week view'], ['/budget', 'Budget view'], ['/status', 'Status'], ['/load', 'Load data'], ['/', 'Plan']];
+  const links = [['/board', 'Board'], ['/trends', 'Trends'], ['/week', 'Week view'], ['/budget', 'Budget view'], ['/status', 'Status'], ['/load', 'Load data'], ['/', 'Plan']];
   let nav = '';
   links.forEach(function (l) {
     const cls = (l[0] === '/' ? 'cta' : '') + (l[0] === active ? ' on' : '');
@@ -1253,9 +1256,92 @@ async function budgetPage(query) {
   return page('Budget view', '/budget', body, css);
 }
 
+// ---------- Trends (Paul's view) ----------
+// Steel fixing teams only. Entries are grouped into panels (one per Ref per team per day), because the workbook
+// often splits one panel over several rows (e.g. Budget on one row, Est on another).
+// Budget vs Actual uses only panels that have both. weeksBack: 0 = all weeks.
+async function getTrends(weeksBack) {
+  const pool = await getPool();
+  const r = await pool.request().query(
+    'SELECT week_monday, work_date, team_id, ref, budget_hours, est_hours, actual_hours, rework_hours, reo_kg' +
+    ' FROM reo_plan_entries WHERE team_id BETWEEN 1 AND 8 ORDER BY week_monday, work_date');
+  const teams = await getTeams();
+  const board = await getBoard();
+  const panels = {};
+  r.recordset.forEach(function (e) {
+    const wk = isoDate(e.week_monday);
+    const d = isoDate(e.work_date);
+    const ref = String(e.ref || '').trim();
+    const k = wk + '|' + d + '|' + e.team_id + '|' + (ref ? refKey(ref) : 'NOREF');
+    if (!panels[k]) panels[k] = { week: wk, date: d, team: e.team_id, ref: ref, b: 0, e: 0, a: 0, r: 0, kg: 0 };
+    const p = panels[k];
+    p.b += Number(e.budget_hours) || 0; p.e += Number(e.est_hours) || 0; p.a += Number(e.actual_hours) || 0;
+    p.r += Number(e.rework_hours) || 0; p.kg += Number(e.reo_kg) || 0;
+  });
+  let list = Object.keys(panels).map(function (k) { return panels[k]; });
+  const allWeeks = [];
+  list.forEach(function (p) { if (allWeeks.indexOf(p.week) < 0) allWeeks.push(p.week); });
+  allWeeks.sort();
+  // Leave out weeks that have no Actuals yet at all (the current week, before anything is entered)
+  const useWeeks = allWeeks.filter(function (w) { return list.some(function (p) { return p.week === w && p.a > 0; }); });
+  const n = Number(weeksBack) > 0 ? Number(weeksBack) : 0;
+  const weeksIn = n ? useWeeks.slice(-n) : useWeeks;
+  list = list.filter(function (p) { return weeksIn.indexOf(p.week) >= 0; });
+
+  function blank() { return { panels: 0, withActual: 0, budget: 0, actual: 0, est: 0, actualE: 0, kg: 0, kgHrs: 0, rework: 0 }; }
+  function add(t, p) {
+    t.panels++;
+    if (p.a > 0) t.withActual++;
+    if (p.a > 0 && p.b > 0) { t.budget += p.b; t.actual += p.a; }
+    if (p.a > 0 && p.e > 0) { t.est += p.e; t.actualE += p.a; }
+    if (p.a > 0 && p.kg > 0) { t.kg += p.kg; t.kgHrs += p.a; }
+    t.rework += p.r;
+  }
+  const totals = blank();
+  const byWeek = {};
+  const byTeam = {};
+  const byJob = {};
+  list.forEach(function (p) {
+    add(totals, p);
+    if (!byWeek[p.week]) { byWeek[p.week] = blank(); byWeek[p.week].week = p.week; }
+    add(byWeek[p.week], p);
+    if (!byTeam[p.team]) byTeam[p.team] = blank();
+    add(byTeam[p.team], p);
+    if (p.ref && p.a > 0 && p.b > 0) {
+      const hits = board.byRef[refKey(p.ref)];
+      if (hits && hits.length) {
+        let best = hits[0];
+        hits.forEach(function (h) { if (Math.abs(dayDiff(h.cast, p.date)) < Math.abs(dayDiff(best.cast, p.date))) best = h; });
+        if (!byJob[best.job]) { byJob[best.job] = blank(); byJob[best.job].job = best.job; }
+        add(byJob[best.job], p);
+      }
+    }
+  });
+  let minPanels = 10;
+  let jobs = Object.keys(byJob).map(function (k) { return byJob[k]; });
+  jobs.forEach(function (j) { j.n = j.panels; });
+  if (!jobs.some(function (j) { return j.n >= minPanels; })) minPanels = 3;
+  jobs = jobs.filter(function (j) { return j.n >= minPanels; }).sort(function (a, b) { return b.n - a.n; }).slice(0, 14);
+  return {
+    range: n, lastWeek: allWeeks[allWeeks.length - 1] || '',
+    weeks: weeksIn.map(function (w) { return byWeek[w]; }),
+    totals: totals,
+    teams: teams.filter(function (t) { return t.id <= 8; }).map(function (t) { return Object.assign({ name: t.name }, byTeam[t.id] || blank()); }),
+    jobs: jobs, jobRule: 'Jobs with ' + minPanels + ' or more panels that have a budget and an Actual.'
+  };
+}
+
+async function trendsPage(query) {
+  const raw = query.get('weeks');
+  const weeks = raw === null ? 0 : Number(raw);
+  const t = await getTrends(weeks);
+  const out = trendsView.renderTrends(t);
+  return page('Trends', '/trends', out.body, out.css);
+}
+
 async function boardPage(query) {
   const plan = await getPlan((query.get('week') || '').trim());
-  if (!plan.week) return page('Board view', '/board', '<div class="card">No weeks loaded yet.</div>');
+  if (!plan.week) return page('Board', '/board', '<div class="card">No weeks loaded yet.</div>');
   let day = query.has('day') ? Number(query.get('day')) : -1;
   if (!(day >= 0 && day <= 5)) {
     // Default: today if it's in this week, otherwise the first day with something planned
@@ -1267,8 +1353,8 @@ async function boardPage(query) {
       if (first !== undefined && first <= 5) day = first;
     }
   }
-  const out = boardView.renderBoard(plan, day);
-  return page('Board view', '/board', out.body, out.css);
+  const out = boardView.renderBoard(plan, day, { show: query.get('show') || '', rows: query.get('rows') || '' });
+  return page('Board', '/board', out.body, out.css);
 }
 
 function planPage() {
@@ -1430,6 +1516,10 @@ const server = http.createServer(async function (req, res) {
       sendJson(res, 200, { ok: true, result: await deleteEntry(Number(m[1]), who) });
       return;
     }
+    if (url === '/api/trends' && req.method === 'GET') {
+      sendJson(res, 200, { ok: true, result: await getTrends(Number(query.get('weeks')) || 0) });
+      return;
+    }
     if (url === '/api/crew' && req.method === 'PUT') {
       const d = JSON.parse(await readBody(req, 100000));
       sendJson(res, 200, { ok: true, result: await setCrew(d, who) });
@@ -1469,6 +1559,7 @@ const server = http.createServer(async function (req, res) {
     else if (url === '/week' || url === '/planner') html = await weekPage(query);
     else if (url === '/budget') html = await budgetPage(query);
     else if (url === '/board') html = await boardPage(query);
+    else if (url === '/trends') html = await trendsPage(query);
     else if (url === '/status') html = await statusPage();
     else if (url === '/load') html = loadPage();
     else { res.writeHead(404); res.end('Not found'); return; }
