@@ -1,24 +1,18 @@
-# Demo build rules: read before any demo work
+# Build rules for the Reo Planner: read before any app work
 
-The Reo Planner demo is a **working prototype for Glenn to show Paul**. It is not the live system. (Glenn, 13 Dec 2026)
+**14 Dec 2026: this is no longer a demo.** Paul said go, and the Reo Planner is the first shipped piece of the real system (Glenn). Emerson is due to start using it this week.
 
 ## Keep it simple
-- Build only what the demo needs to work and look real.
-- **Never ask for Precast admin, Microsoft 365 admin or anyone else's approval.** If a step needs it, find a simpler demo route, or park it for the live build and note it. Don't stop the build for it.
-- Don't add security, scaling or process steps the demo doesn't need. Those belong to the live build.
-- **No security for the demo.** There's no commercially sensitive data in it. It must open from any internet connection, with no login, password or IP lock. Don't suggest adding any. (Glenn, 14 Dec, repeated.)
+- Build what Emerson and Paul need to use it day to day. Nothing more.
+- **No sign-in yet** (Glenn, 14 Dec). The data isn't commercially sensitive. Sign-in comes after the Microsoft admin approval; don't push it before then. The "Your name" box logs who made each change.
+- Don't stop the build waiting for an admin approval: build it switched off, ready to turn on.
 
-## How the demo is set up
-- Azure: Glenn's subscription in Precast's tenant, resource group `precast-demo`.
-- Access: open to any internet connection (IP lock removed 14 Dec). No Microsoft staff sign-in for the demo.
-- Data: one-off load from copies of the two workbooks. No SharePoint link, no copy job.
-- Code: `app/` deploys automatically to the web app on every push to `main` (`.github/workflows/deploy-reo-demo.yml`).
-
-## Parked for the live build (only once Paul says go)
-- Microsoft staff sign-in and admin consent.
-- SharePoint access and the automatic copy job.
-- Budget alerts, daily email from a Precast mailbox, read-only reports login.
+## Protect Emerson's work
+- Nothing may wipe or overwrite entries made on the Plan screen. Imports only add; Production Board refreshes never touch Reo entries.
+- Test on `reo-demo-test` first. The live database is `reo-demo` (app setting `DB_NAME`).
+- Every change is logged in `audit_log`.
 
 ## Still applies
-- No workbook copies or company data in this repo.
+- The app only reads SharePoint. No code path writes to a workbook.
+- No workbook copies, company data, passwords or secrets in this repo.
 - Short replies, one topic at a time, three actions at a time.

@@ -1,64 +1,62 @@
 # Handover
 
-Last updated: 14 Dec 2026, 4:20pm.
+Last updated: 14 Dec 2026, 6:45pm.
 
-**For a new chat:** read this and `CLAUDE.md`, then `DEMO-RULES.md`, then wait for Glenn's instruction. Don't start any task on your own. The detailed demo handover is `claude/demo-build-handover.md` in the claude.ai Project "Precast" (not in this repo).
+**For a new chat:** read this and `CLAUDE.md`, then `DEMO-RULES.md`, then wait for Glenn's instruction. Don't start any task on your own. The detailed handover is `claude/demo-build-handover.md` in the claude.ai Project "Precast" (not in this repo).
 
-## Where things stand (14 Dec)
-- Paul has agreed to move off SharePoint workbooks onto one connected system.
-- The approach is decided: Azure SQL database plus a custom front end, in Precast's Microsoft account. See `current-and-future-state.md`.
-- The pilot is decided: the **Reo Planner only**. See `pilot-build-guide.md`.
-- **A working demo is built and live** (for Glenn to show Paul, due COB Mon 14 Dec). Prototype rules: `DEMO-RULES.md`.
-- **A presentation deck is built in Miro** for the same meeting (see below).
-- **The daily budget-check email is live** in Power Automate (see below).
+## Where things stand (14 Dec, evening)
+- **Paul saw the demo on 14 Dec and said go.** The Reo Planner is now **the real thing: the first shipped piece of the system** (Glenn, 14 Dec). Paul wants Emerson using it **before the end of this week**.
+- Paul's asks from the meeting: a visual board like the workbook day tab (built: Board view); budget straight from the Production Board, read only and live (built, waiting on admin approval); stay focused on the Reo Planner until that's working.
+- **Still no sign-in** (Glenn, 14 Dec: not critical, the data isn't commercially sensitive; it waits until after the admin approval). A "Your name" box in the header logs changes under a name instead.
+- Approach and pilot docs: `current-and-future-state.md`, `pilot-build-guide.md`.
 
-## The demo (Reo Planner)
-- Live app: https://precast-reo-demo-gsa9ewerhsb5caen.newzealandnorth-01.azurewebsites.net/
-- Code: `app/` (`server.js`, `plan.js`, `logo.png`). Deploys automatically on push to main (`.github/workflows/deploy-reo-demo.yml`), about a minute.
-- No login, password or IP lock on the demo (Glenn's call). Security is for the live build only.
-- Runs on the Azure database `reo-demo-test`, loaded with history from copies of both workbooks: 1,307 Production Board items, 1,200 Reo plan entries across 9 weeks (12 Oct to 7 Dec). `/load` wipes everything.
+## The app (Reo Planner)
+- Live address: https://precast-reo-demo-gsa9ewerhsb5caen.newzealandnorth-01.azurewebsites.net/
+- Code: `app/`. Deploys on push to main (`.github/workflows/deploy-reo-demo.yml`), about a minute and a half.
+  - `server.js` pages, API and named functions; `plan.js` Plan screen; `board-view.js` Board view;
+    `board-reader.js` reads the workbooks (only the tabs needed, low memory); `sharepoint.js` reads the live Production Board; `schema.js` creates missing tables on start.
+- Database: still `reo-demo-test` (header says "Test database"). **Switch to the live database `reo-demo` by setting the app setting `DB_NAME=reo-demo`**; tables are created on start, then load data on `/load`.
 - Screens:
-  - `/` Plan (Emerson): pick day, team and panel; Budget, Est, Actual, Rework, KG; budget checked as he types.
-  - `/week` Week view: workbook-style grid, all teams side by side, flags in red and amber.
-  - `/budget` Budget view (Paul, added 14 Dec): every panel planned that week, planned hrs vs Production Board budget, difference and status, biggest problems first. Filters: day, Fix or C&B, show (all / problems only / one status). Tiles, status counts, "By job" totals. Ref opens it on the Plan screen. **Export to Excel** (`/budget/export`, .xlsx with Panels and By job sheets). With one day picked, hours are still week totals plus a "That day" column.
-  - `/status`, `/load`.
-- Rules in one place: `RULES` at the top of `app/server.js` (0.1 hr tolerance; cast date this week ±1; C&B team uses C&B hours, Teams 1-8 FIX).
-- Named functions: `getPlan`, `checkWeek`, `searchBoard`, `getBudgetView`, `addEntry`, `updateEntry`, `deleteEntry`. Every change writes `audit_log`.
-- Checked 14 Dec on the extracted data: week of 7 Dec shows 67 panels, 4 over, 4 under, 4 no Ref, 55 match (same as the Week view).
+  - `/` Plan (Emerson): day, team, panel; Budget, Est, Actual, Rework, KG; **Staff card** (who's on the team that day + BioTime labour hours).
+  - `/board` **Board view** (14 Dec, Paul's ask): one day like the workbook day tab. 6:00am-6:45pm in 15-minute rows; smoko 9:00-9:45 and 1:00-1:45, team meeting 5:00-5:45 (bars pause over them). Bars for Budget, Est, Actual, Rework from each entry's start time, **hours divided by the number of people on the team**. Budget number green/red/amber by the budget check. Totals and Labour Hours per team, flagged if labour doesn't match Actual. Print button (A3 landscape).
+  - `/week`, `/budget` (+ Export to Excel), `/status` (now shows Production Board refreshes and unreadable rows), `/load`.
+- `/load` (no more wipe-everything load):
+  - Production Board: upload a copy, or "Refresh from SharePoint now". Panels matched on cast date + bed row; added, updated, or marked removed. **Reo entries are never touched.**
+  - Reo workbook import: adds weeks not already in the app, plus staff and labour hours for team-days with none. Never overwrites.
+- Rules in one place: `RULES` at the top of `server.js`; breaks in `BREAKS` at the top of `board-view.js`.
+- In the workbook each column (Budget, Est, Actual, Rework) can start at its own time, so one panel can be several entries (e.g. PA19 on 7 Dec). The Board view shows them the same way.
 
-## Presentation for Paul (Miro)
-- Board: https://miro.com/app/board/uXjVEEdUhvE=/ , deck "Precast HQ: from spreadsheets to one connected system" (13 slides, 1920x1080).
-- Order: cover; Today (8 systems, retyping arrows); What that costs you; Bolted on, or built in (Paul's Claude agents run from a laptop vs built in one place); How the new system works (3 layers + what happens when Emerson saves); From workbook to database (real PA41 rows; change log row is illustrative); The future state (new detailed diagram, 14 Dec); What it costs to run (NZ$ only, plus GST: pilot about $42/month, full system $65-115, ceiling under $170); Your data is safe; Your code is safe, and yours; Getting there (5 steps with gates); Live demo; What we need from you (4 asks).
-- Tone (Glenn): don't patronise Paul about the current state. He has built Claude agents that run reports off the data; frame them as proof of value that sits outside the system and depends on a laptop.
-- The older "Future state" frame sits beside "Current state" on the board.
-- Open points: "Precast owns it" (code moved to a Precast-owned GitHub account) is a plan, not done. Full-system costs not yet confirmed in Azure's pricing calculator for New Zealand North.
+## SharePoint link (waiting on the admin approval)
+- Read only. File: Production Board_2023.xlsx in the PrecastHQLimited site (address in app setting `BOARD_SHAREPOINT_URL`).
+- Ask: a Precast admin approves the app registration `precast-reo-demo` (client ID 4052a8f0-f337-4b5c-9210-b59428a6daeb) for Microsoft Graph **Sites.Read.All** (application). Consent link: `https://login.microsoftonline.com/1952a943-42cf-4ced-bc6d-0aba5682af09/adminconsent?client_id=4052a8f0-f337-4b5c-9210-b59428a6daeb`
+- Before sending it: add Sites.Read.All (application) under the app registration's API permissions, and add a client secret; put it in app setting `GRAPH_CLIENT_SECRET` (never in the repo).
+- After approval: app settings `BOARD_SOURCE=sharepoint` (and optionally `BOARD_REFRESH_MINUTES`, default 10). It refreshes on start and every 10 minutes, only when the file changed. Use "Try SharePoint now" on `/load` to test before switching on.
 
 ## Daily budget-check email (Power Automate)
-- Flow "Reo Budget Check – Live", Mon-Sat 4:00pm NZ time. Reads the live Reo Digital Planning Board and Production Board_2023 (read only), logs to `Budget Check Log.xlsx`, emails Glenn, Paul and Emerson. Subject still starts "TEST:". Scripts: `scripts/pilot-budget-check/` and Glenn's OneDrive Office Scripts.
-- **14 Dec: the first scheduled 4pm run never started**, because the start time was set to exactly 2026-12-14T16:00:00. Start time changed to 2026-12-14T00:00:00 and saved (4:12pm). Run manually at 4:13pm: all steps succeeded, email sent. The data is read at run time (about a minute before the email), not at the start time.
-- **Next: confirm the Tue 15 Dec 4pm run starts on its own.** Glenn: it must go out at 4pm every day or it's useless.
+- Flow "Reo Budget Check – Live", Mon-Sat 4:00pm. Reads both live workbooks (read only), emails Glenn, Paul and Emerson. Subject still starts "TEST:".
+- 14 Dec: first scheduled run didn't start (start time set to exactly 16:00); fixed, run manually OK. **Confirm Tue 15 Dec 4pm run starts on its own.**
+- Once Emerson plans in the app instead of the workbook, this email will be checking the old workbook. Decide then whether to retire it.
 
 ## Next
-1. Confirm Tue 15 Dec 4pm budget-check run.
-2. Present to Paul; then apply his feedback (rules are in one place).
-3. Check the demo's flags against Paul's `Check 7.12.26` tab (needs the Reo workbook attached).
-4. Optional: system name ("The Data Yard" is Glenn's idea, not decided).
+1. Glenn: upload the Production Board copy and import the Reo workbook on `/load` (test database), check the Board view.
+2. Admin approval tomorrow; then switch on SharePoint, then switch to the live database.
+3. Questions for Paul: can Emerson change the Budget hours (Paul said he can't override them; today he can, so a panel can be split across days)? How should Rework show on the Board (today: its own red bar from the start time)?
+4. Confirm Tue 15 Dec 4pm budget-check email.
 
-## Still open before the live build
-- Who holds Precast's Microsoft admin login (the demo runs in Precast HQ Limited's Azure tenant, signed in as Glenn).
-- Exact New Zealand North prices from Azure's pricing calculator.
-- Paul to agree that Emerson uses the new screen during the trial; pass mark and trial length.
-- Production Board job budget table (row 171 down) not mapped yet.
+## Still open
+- Who holds Precast's Microsoft admin login.
+- Staff sign-in (after the approval).
+- Staff colours (Extrastaff / PHQ / Tradestaff) from the workbook aren't shown yet.
+- Production Board job budget table (row 171 down) not mapped.
+- "Precast owns it": move the code to a Precast-owned GitHub account (planned, not done).
+
+## Presentation for Paul (Miro, 14 Dec, presented)
+- Board: https://miro.com/app/board/uXjVEEdUhvE=/ , deck "Precast HQ: from spreadsheets to one connected system" (13 slides).
 
 ## Evidence for Paul
 - Paul's own check tab of 30 Nov 2026 found 31 lines to change and 10 not found, of 114: about 1 in 3 wrong.
-- Our check for Mon 30 Nov found 5 of 12 off, including SCN1200A-9 at 72 hours against a 29-hour budget.
 
 ## Other links
 - Current and future state (Claude Doc): https://claude.ai/artifact/GEcq1xSjQtghQoChamkBbQ
 - Pilot build guide (Claude Doc): https://claude.ai/artifact/Urhnh1G9217JENcnGLtMri
-- Front end concept mockup: https://claude.ai/artifact/2PhMiEjieSuzhYFgGpDsJM
 - The copies in `docs/` were taken on 11 Dec 2026. If they differ, the Claude Docs are newer.
-
-## Parked
-- An earlier pilot compared the Reo board with the Weekly Labour Tracker. That was the wrong check, so it's parked.

@@ -1,7 +1,7 @@
 # Precast HQ: connected system
 
 ## Start here
-- **Demo build (Dec 2026): read `DEMO-RULES.md` first.** It's a working prototype for Glenn to show Paul. Keep it simple and never ask for admin approvals.
+- **Read `DEMO-RULES.md` first.** Since 14 Dec 2026 the Reo Planner is the real thing (first shipped piece), not a demo. Keep it simple; build admin-dependent parts switched off.
 - Read `docs/HANDOVER.md` first. It has where things stand and what's next.
 - Then wait for Glenn's instruction. Don't start building, drafting or emailing on your own.
 
@@ -9,7 +9,7 @@
 - The build for Precast HQ's move off SharePoint Excel workbooks onto one connected system.
 - Client: Paul (Precast HQ). Builder: Glenn.
 - The end goal: one central database plus one front end (web app) for every department. Excel is kept for reports only.
-- Current phase: **Reo Planner pilot**. Documented, not built yet.
+- Current phase: **Reo Planner**, built and going live (Emerson from the week of 14 Dec 2026).
 
 ## Key documents
 - `docs/current-and-future-state.md`: the plan Paul agreed. Why, costs, security, AI agent.
