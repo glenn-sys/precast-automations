@@ -1,6 +1,6 @@
 # Handover
 
-Last updated: 14 Dec 2026, 6:45pm.
+Last updated: 15 Dec 2026, 7:00am.
 
 **For a new chat:** read this and `CLAUDE.md`, then `DEMO-RULES.md`, then wait for Glenn's instruction. Don't start any task on your own. The detailed handover is `claude/demo-build-handover.md` in the claude.ai Project "Precast" (not in this repo).
 
@@ -18,7 +18,10 @@ Last updated: 14 Dec 2026, 6:45pm.
 - Database: still `reo-demo-test` (header says "Test database"). **Switch to the live database `reo-demo` by setting the app setting `DB_NAME=reo-demo`**; tables are created on start, then load data on `/load`.
 - Screens:
   - `/` Plan (Emerson): day, team, panel; Budget, Est, Actual, Rework, KG; **Staff card** (who's on the team that day + BioTime labour hours).
-  - `/board` **Board view** (14 Dec, Paul's ask): one day like the workbook day tab. 6:00am-6:45pm in 15-minute rows; smoko 9:00-9:45 and 1:00-1:45, team meeting 5:00-5:45 (bars pause over them). Bars for Budget, Est, Actual, Rework from each entry's start time, **hours divided by the number of people on the team**. Budget number green/red/amber by the budget check. Totals and Labour Hours per team, flagged if labour doesn't match Actual. Print button (A3 landscape).
+  - **Paul's two views, with a switch between them (15 Dec, Glenn's call):**
+    - `/board` **15-minute board** (concept E): teams across, 6:00am-6:45pm down the left in 15-minute rows (switch to 30 min / 1 hour). Lanes for Budget, Est, Actual (Rework off by default), each bar from its entry's own start time, **hours divided by the people on the team**, ending with hours per person and finish time; orange foot when past 6:45pm; overlaps side by side; smoko and team meeting greyed (bars pause). Flags under each team: week budget check, labour vs Actual, no Actuals, no staff, runs past the day. Empty teams narrow; teams with no staff and no entries hidden. Print for the whiteboard (A3 landscape).
+    - `/trends` **Trends** (concept D), `getTrends`, `/api/trends?weeks=N`: steel fixing only. Actual vs budget and vs Emerson's estimate (only panels with both), kg per hour by week and team, how each job ran (jobs with 10+ panels), share of panels with an Actual, rework. Last 4 / 8 / all weeks. Entries are grouped into panels (Ref + team + day) first. Weeks with no Actuals yet are left out.
+    - Design concepts A-E on the canvas: https://claude.ai/artifact/9Mw68YaUv2FSpjP6NARBxK
   - `/week`, `/budget` (+ Export to Excel), `/status` (now shows Production Board refreshes and unreadable rows), `/load`.
 - `/load` (no more wipe-everything load):
   - Production Board: upload a copy, or "Refresh from SharePoint now". Panels matched on cast date + bed row; added, updated, or marked removed. **Reo entries are never touched.**
@@ -27,6 +30,7 @@ Last updated: 14 Dec 2026, 6:45pm.
 - In the workbook each column (Budget, Est, Actual, Rework) can start at its own time, so one panel can be several entries (e.g. PA19 on 7 Dec). The Board view shows them the same way.
 
 ## SharePoint link (waiting on the admin approval)
+- 15 Dec: Sites.Read.All (application) added to the app registration's API permissions (done in Glenn's Chrome). Shows "Not granted". Approval email with the link drafted for Paul. Still to do: client secret (Glenn creates it himself; Claude may not handle keys) into app setting `GRAPH_CLIENT_SECRET`.
 - Read only. File: Production Board_2023.xlsx in the PrecastHQLimited site (address in app setting `BOARD_SHAREPOINT_URL`).
 - Ask: a Precast admin approves the app registration `precast-reo-demo` (client ID 4052a8f0-f337-4b5c-9210-b59428a6daeb) for Microsoft Graph **Sites.Read.All** (application). Consent link: `https://login.microsoftonline.com/1952a943-42cf-4ced-bc6d-0aba5682af09/adminconsent?client_id=4052a8f0-f337-4b5c-9210-b59428a6daeb`
 - Before sending it: add Sites.Read.All (application) under the app registration's API permissions, and add a client secret; put it in app setting `GRAPH_CLIENT_SECRET` (never in the repo).
