@@ -190,7 +190,18 @@
   function readFields(prefix) {
     var o = {};
     ['start', 'budget', 'est', 'actual', 'rework', 'kg'].forEach(function (k) { o[k] = $(prefix + k).value; });
+    var why = $(prefix + 'reason');
+    if (why && why.value.trim()) o.reason = why.value.trim();
     return o;
+  }
+
+  // Over budget: the entry still saves, but stays UNAPPROVED until Paul approves it. A reason helps him decide.
+  function reasonHtml(prefix, show) {
+    return '<div class="reason" id="' + prefix + 'reasonBox"' + (show ? '' : ' style="display:none"') + '><label>Why the extra hours? (goes to Paul with the request)' +
+      '<input id="' + prefix + 'reason" maxlength="400" placeholder="e.g. cage redone after drawing change"></label></div>';
+  }
+  function isOver(planned, adding, board) {
+    return r2(planned + (Number(adding) || 0)) - board > S.plan.rules.matchTolerance;
   }
 
   // Where else this Ref is planned this week (same dept)
@@ -206,7 +217,8 @@
     var diff = r2(total - board);
     var tol = S.plan.rules.matchTolerance;
     if (Math.abs(diff) <= tol) return '<div class="note n-green">Week total ' + total + ' hrs matches the Production Board budget of ' + board + ' hrs.</div>';
-    if (diff > 0) return '<div class="note n-red"><b>Over budget.</b> Week total would be ' + total + ' hrs against ' + board + ' hrs on the Production Board (+' + diff + ').</div>';
+    if (diff > 0) return '<div class="note n-red"><b>Over budget.</b> Week total would be ' + total + ' hrs against ' + board + ' hrs on the Production Board (+' + diff + '). ' +
+      'It will save, but stay red as <b>UNAPPROVED</b> until Paul approves the extra hours.</div>';
     return '<div class="note n-amber">Week total ' + total + ' hrs of ' + board + ' hrs budget. ' + r2(-diff) + ' hrs still to plan.</div>';
   }
 
@@ -242,11 +254,20 @@
       (sel.outside ? '<div class="note n-amber">Cast date is outside this week ±1. Check it\'s the right panel.</div>' : '') +
       fieldsHtml('n_', { budget: prefill }) +
       '<div id="liveNote">' + liveNote(planned, prefill, sel.hrs) + '</div>' +
+      reasonHtml('n_', isOver(planned, prefill, sel.hrs)) +
       '<div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" id="addBtn">Add to ' + esc(target) + '</button><button class="btn2" id="cancelSel">Cancel</button></div>' +
       '</div>';
     $('n_budget').addEventListener('input', function () {
       $('liveNote').innerHTML = liveNote(planned, $('n_budget').value, sel.hrs);
+      $('n_reasonBox').style.display = isOver(planned, $('n_budget').value, sel.hrs) ? '' : 'none';
     });
+  }
+
+  function savedMsg(r, what) {
+    var q = r.request;
+    if (q && q.status === 'pending') return (r.ref || 'Entry') + ' ' + what + ' as UNAPPROVED: ' + q.extra + ' hrs over the Production Board. Sent to Paul for approval.';
+    if (q && q.status === 'declined') return (r.ref || 'Entry') + ' ' + what + '. Still over budget: Paul declined the extra hours, so it stays red.';
+    return null;
   }
 
   function chipFor(e) {
@@ -267,7 +288,8 @@
     list.forEach(function (e) {
       var open = e.id === S.openId;
       var ck = S.plan.checks[e.check];
-      html += '<div class="entry' + (open ? ' open' : '') + '">' +
+      var unappr = ck && ck.needsApproval;
+      html += '<div class="entry' + (open ? ' open' : '') + (unappr ? ' unappr' : '') + '">' +
         '<div class="row"><div style="flex:1;min-width:140px"><b>' + esc(e.ref || '(no Ref)') + '</b>' +
         (ck && ck.job ? ' <span style="color:#4B5563">· ' + esc(ck.job) + '</span>' : '') + '</div>' + chipFor(e) +
         (open ? '' : '<button class="btn2" data-edit="' + e.id + '" aria-label="Edit ' + esc(e.ref || 'entry') + '">Edit</button>') + '</div>';
@@ -276,9 +298,15 @@
           ' · Actual ' + show(e.actual) + ' · Rework ' + show(e.rework) + ' · KG ' + show(e.kg) + '</div>';
       } else {
         if (ck && ck.status !== 'match' && ck.status !== 'noref' && ck.status !== 'notfound') {
-          html += '<div class="note ' + (ck.status === 'over' ? 'n-red' : 'n-amber') + '">This Ref this week: ' + ck.planned + ' hrs planned, ' + ck.board + ' hrs on the Production Board.</div>';
+          var cls = ck.status === 'over' ? 'n-red' : (ck.status === 'approved' ? 'n-blue' : 'n-amber');
+          var extra = '';
+          if (unappr && ck.approval === 'declined') extra = ' <b>Paul declined the extra hours' + (ck.request && ck.request.note ? ': “' + esc(ck.request.note) + '”' : '') + '.</b> Bring it back within budget, or give a new reason to ask again.';
+          else if (unappr) extra = ' <b>UNAPPROVED:</b> waiting for Paul.';
+          else if (ck.status === 'approved') extra = ' Paul approved up to ' + ck.request.planned + ' hrs.';
+          html += '<div class="note ' + cls + '">This Ref this week: ' + ck.planned + ' hrs planned, ' + ck.board + ' hrs on the Production Board.' + extra + '</div>';
         }
         html += fieldsHtml('e_', e);
+        if (unappr) html += reasonHtml('e_', true);
         if (S.confirmDel === e.id) {
           html += '<div class="note n-red" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">Remove this entry? <button class="btn3" data-del-yes="' + e.id + '">Yes, remove</button><button class="btn2" data-del-no="1">No</button></div>';
         } else {
@@ -296,11 +324,12 @@
     var c = S.plan.counts || {};
     $('counts').innerHTML =
       '<span class="chip c-match">' + (c.match || 0) + ' match</span>' +
-      '<span class="chip c-over">' + (c.over || 0) + ' over</span>' +
+      '<span class="chip c-over">' + (c.over || 0) + ' over' + (c.unapproved ? ' (' + c.unapproved + ' unapproved)' : '') + '</span>' +
+      '<span class="chip c-approved">' + (c.approved || 0) + ' approved over</span>' +
       '<span class="chip c-under">' + (c.under || 0) + ' under</span>' +
       '<span class="chip c-notfound">' + (c.notfound || 0) + ' not on board</span>' +
       '<span class="chip c-noref">' + (c.noref || 0) + ' no Ref</span>';
-    var rank = { over: 0, notfound: 1, noref: 2, under: 3 };
+    var rank = { over: 0, notfound: 1, noref: 2, approved: 3, under: 4 };
     var list = Object.keys(S.plan.checks).map(function (k) { return S.plan.checks[k]; })
       .filter(function (g) { return g.status !== 'match'; })
       .sort(function (a, b) { return rank[a.status] - rank[b.status] || String(a.ref).localeCompare(String(b.ref)); });
@@ -374,7 +403,8 @@
     d.ref = S.sel === 'noref' ? '' : S.sel.ref;
     S.busy = true;
     api('POST', '/api/entries', d).then(function (r) {
-      toast((r.ref || 'Entry') + ' added to ' + dayLabel(S.day) + ' · ' + teamName(S.team) + ' (' + r.budget + ' hrs). Saved and logged.');
+      var warn = savedMsg(r, 'saved');
+      toast(warn || (r.ref || 'Entry') + ' added to ' + dayLabel(S.day) + ' · ' + teamName(S.team) + ' (' + r.budget + ' hrs). Saved and logged.', !!warn);
       S.sel = null; S.q = ''; $('search').value = '';
       return loadPlan().then(runSearch);
     }).catch(function (e) { toast(e.message, true); }).then(function () { S.busy = false; });
@@ -384,7 +414,8 @@
     if (S.busy) return;
     S.busy = true;
     api('PUT', '/api/entries/' + id, readFields('e_')).then(function (r) {
-      toast((r.ref || 'Entry') + ' saved. Change logged.');
+      var warn = savedMsg(r, 'saved');
+      toast(warn || (r.ref || 'Entry') + ' saved. Change logged.', !!warn);
       S.openId = null;
       return loadPlan().then(runSearch);
     }).catch(function (e) { toast(e.message, true); }).then(function () { S.busy = false; });

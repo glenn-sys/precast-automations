@@ -34,7 +34,15 @@ const STEPS = [
   ["reo_crew_members", "CREATE TABLE reo_crew_members (id INT IDENTITY(1,1) PRIMARY KEY, work_date DATE NOT NULL, team_id INT NOT NULL REFERENCES reo_teams(id)," +
     " position INT NOT NULL, name NVARCHAR(100) NOT NULL, labour_hours DECIMAL(6,2) NULL, source NVARCHAR(20) NOT NULL, created_by NVARCHAR(200) NULL," +
     " updated_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME());" +
-    " CREATE INDEX ix_crew_date ON reo_crew_members (work_date)"]
+    " CREATE INDEX ix_crew_date ON reo_crew_members (work_date)"],
+  // 15 Dec 2026: over-budget approvals. When a Ref's planned hours for the week go over the Production Board, the entries
+  // still save but show as UNAPPROVED, and a request goes to Paul. planned_hours is the week total asked for; an approval
+  // covers up to that total. status: pending, approved, declined, withdrawn (back within budget before Paul decided).
+  ["budget_requests", "CREATE TABLE budget_requests (id INT IDENTITY(1,1) PRIMARY KEY, week_monday DATE NOT NULL, dept NVARCHAR(5) NOT NULL," +
+    " ref NVARCHAR(100) NOT NULL, ref_key NVARCHAR(100) NOT NULL, board_hours DECIMAL(8,2) NOT NULL, planned_hours DECIMAL(8,2) NOT NULL," +
+    " reason NVARCHAR(400) NULL, status NVARCHAR(20) NOT NULL, requested_by NVARCHAR(200) NULL, requested_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()," +
+    " updated_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(), decided_by NVARCHAR(200) NULL, decided_at DATETIME2 NULL, decision_note NVARCHAR(400) NULL);" +
+    " CREATE INDEX ix_req_week ON budget_requests (week_monday, dept, ref_key)"]
 ];
 
 // Columns added after the first tables were made (for databases created before then).

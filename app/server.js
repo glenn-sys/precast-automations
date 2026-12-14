@@ -7,6 +7,7 @@
 //   /budget    Budget view (Paul): every panel in a week, planned vs Production Board budget, by job, Export to Excel
 //   /status    Database and Production Board status
 //   /load      Refresh the Production Board from a file or SharePoint; import history and staff from the Reo workbook
+//   /approve   Approvals: over-budget requests. View only, except with Paul's link (?key=) which shows Approve / Decline
 // API (the screens use these; the AI agent can use the same named functions later):
 //   GET    /api/plan?week=YYYY-MM-DD           week entries + budget checks + staff
 //   GET    /api/trends?weeks=N                 trends (0 = all weeks)
@@ -19,6 +20,9 @@
 //   POST   /api/board/upload                   refresh the Production Board from an uploaded .xlsx (body = the file)
 //   POST   /api/board/refresh                  refresh the Production Board from SharePoint now
 //   POST   /api/reo/import                     import history entries and staff from the Reo workbook (body = the file)
+//   GET    /api/requests                       over-budget requests waiting for Paul, plus recent decisions
+//   POST   /api/requests/:id/decide            Paul approves or declines ({ decision, note, key }); only his key works
+// Over budget (15 Dec): entries still save, but stay UNAPPROVED (red) until Paul approves on /approve?key=... (APPROVER_KEY setting).
 // Every add, change and remove is written to audit_log. Nothing ever writes to a workbook.
 // The app reaches the database with its own Azure identity (no password).
 const http = require('http');
@@ -254,19 +258,23 @@ function checkKeyFor(e) {
 }
 
 // Budget check for a week: each Ref (per FIX / C&B) planned total vs the Production Board.
+// Over budget on a Ref planned on the Plan screen needs Paul's approval (15 Dec): it stays UNAPPROVED (status 'over',
+// needsApproval) until Paul approves, then shows as 'approved'. Weeks loaded from the workbook (history) aren't asked about.
 async function checkWeek(week, entries) {
   if (!entries) entries = await getPlannerWeek(week);
   const board = await getBoard();
+  const requests = await getLatestRequests(week);
   const groups = {};
   const order = [];
   entries.forEach(function (e) {
     const gk = checkKeyFor(e);
-    if (!groups[gk]) { groups[gk] = { key: gk, dept: e.dept, ref: e.ref, planned: 0, where: [] }; order.push(gk); }
+    if (!groups[gk]) { groups[gk] = { key: gk, dept: e.dept, ref: e.ref, planned: 0, where: [], screen: false }; order.push(gk); }
     groups[gk].planned += Number(e.budget) || 0;
     groups[gk].where.push({ id: e.id, day: e.day, team_id: e.team_id, budget: e.budget });
+    if (e.source === 'screen') groups[gk].screen = true;
   });
   const checks = {};
-  const counts = { match: 0, over: 0, under: 0, notfound: 0, noref: 0 };
+  const counts = { match: 0, over: 0, under: 0, notfound: 0, noref: 0, approved: 0, unapproved: 0 };
   order.forEach(function (gk) {
     const g = groups[gk];
     g.planned = r2(g.planned);
@@ -282,12 +290,168 @@ async function checkWeek(week, entries) {
         if (Math.abs(g.diff) <= RULES.matchTolerance) { g.status = 'match'; g.label = 'Matches budget'; }
         else if (g.diff > 0) { g.status = 'over'; g.label = 'Over by ' + g.diff + ' hrs'; }
         else { g.status = 'under'; g.label = 'Under by ' + r2(-g.diff) + ' hrs'; }
+        if (g.status === 'over' && g.screen) applyApproval(g, requests[g.dept + '|' + refKey(g.ref)]);
       }
     }
     counts[g.status]++;
+    if (g.needsApproval) counts.unapproved++;
     checks[gk] = g;
   });
   return { checks: checks, counts: counts };
+}
+
+// Sets an over-budget Ref's approval state from its latest request.
+function applyApproval(g, req) {
+  g.request = req ? { id: req.id, status: req.status, planned: req.planned, reason: req.reason, note: req.note, decided_by: req.decided_by } : null;
+  if (req && req.status === 'approved' && g.planned <= req.planned + RULES.matchTolerance) {
+    g.status = 'approved';
+    g.label = 'Approved over budget (+' + g.diff + ' hrs, ' + (req.decided_by || 'Paul') + ')';
+    return;
+  }
+  g.needsApproval = true;
+  if (req && req.status === 'declined') {
+    g.approval = 'declined';
+    g.label = 'DECLINED by ' + (req.decided_by || 'Paul') + ': over by ' + g.diff + ' hrs';
+  } else if (req && req.status === 'approved') {
+    g.approval = 'pending';
+    g.label = 'UNAPPROVED: over by ' + g.diff + ' hrs (approved up to ' + req.planned + ')';
+  } else {
+    g.approval = 'pending';
+    g.label = 'UNAPPROVED: over by ' + g.diff + ' hrs';
+  }
+}
+
+// ---------- over-budget approvals (Paul) ----------
+const APPROVER_NAME = process.env.APPROVER_NAME || 'Paul';
+
+function reqOut(x) {
+  return {
+    id: x.id, week: isoDate(x.week_monday), dept: x.dept, ref: x.ref, key: x.ref_key, board: r2(x.board_hours), planned: r2(x.planned_hours),
+    extra: r2(x.planned_hours - x.board_hours), reason: x.reason || '', status: x.status, requested_by: x.requested_by || '',
+    requested_at: x.requested_at, updated_at: x.updated_at, decided_by: x.decided_by || '', decided_at: x.decided_at, note: x.decision_note || ''
+  };
+}
+
+// Latest request for each Ref (dept|REF) in a week.
+async function getLatestRequests(week) {
+  const pool = await getPool();
+  const r = await pool.request().input('w', sql.Date, new Date(week)).query('SELECT * FROM budget_requests WHERE week_monday = @w ORDER BY id');
+  const out = {};
+  r.recordset.forEach(function (x) { out[x.dept + '|' + x.ref_key] = reqOut(x); });
+  return out;
+}
+
+async function writeReqAudit(who, id, before, after) {
+  const pool = await getPool();
+  await new sql.Request(pool)
+    .input('who', sql.NVarChar(200), who)
+    .input('id', sql.NVarChar(100), String(id))
+    .input('before', sql.NVarChar(sql.MAX), before ? JSON.stringify(before) : null)
+    .input('after', sql.NVarChar(sql.MAX), after ? JSON.stringify(after) : null)
+    .query("INSERT INTO audit_log (who, table_name, record_id, before_json, after_json) VALUES (@who, 'budget_requests', @id, @before, @after)");
+}
+
+// Named function: after an entry is added, changed or removed, keep Paul's request for that Ref up to date.
+// Over budget and nothing pending: a new request. Pending: its hours (and reason, if given) are updated.
+// Back within budget: a pending request is withdrawn. A decline stands until the hours or the reason change.
+async function syncBudgetRequest(week, dept, ref, who, reason, budgetChanged) {
+  if (!ref) return null;
+  const key = refKey(ref);
+  const b = boardBudget(await getBoard(), key, dept, week);
+  if (!b) return null;
+  let planned = 0;
+  (await getPlannerWeek(week)).forEach(function (e) { if (e.dept === dept && refKey(e.ref) === key) planned += Number(e.budget) || 0; });
+  planned = r2(planned);
+  const over = planned - b.hrs > RULES.matchTolerance;
+  const latest = (await getLatestRequests(week))[dept + '|' + key];
+  const pool = await getPool();
+  const why = String(reason || '').trim().slice(0, 400);
+  if (!over) {
+    if (latest && latest.status === 'pending') {
+      await pool.request().input('id', sql.Int, latest.id)
+        .query("UPDATE budget_requests SET status = 'withdrawn', decided_by = 'Reo Planner', decided_at = SYSUTCDATETIME()," +
+          " decision_note = 'Back within budget', updated_at = SYSUTCDATETIME() WHERE id = @id");
+      await writeReqAudit(who, latest.id, latest, Object.assign({}, latest, { status: 'withdrawn' }));
+    }
+    return null;
+  }
+  if (latest && latest.status === 'pending') {
+    await pool.request().input('id', sql.Int, latest.id).input('p', sql.Decimal(8, 2), planned).input('b', sql.Decimal(8, 2), b.hrs)
+      .input('why', sql.NVarChar(400), why || null).input('who', sql.NVarChar(200), who)
+      .query('UPDATE budget_requests SET planned_hours = @p, board_hours = @b, reason = COALESCE(@why, reason), requested_by = @who,' +
+        ' updated_at = SYSUTCDATETIME() WHERE id = @id');
+    const after = Object.assign({}, latest, { planned: planned, board: b.hrs, reason: why || latest.reason });
+    await writeReqAudit(who, latest.id, latest, after);
+    return { id: latest.id, status: 'pending', extra: r2(planned - b.hrs) };
+  }
+  if (latest && latest.status === 'approved' && planned <= latest.planned + RULES.matchTolerance) return { id: latest.id, status: 'approved' };
+  if (latest && latest.status === 'declined' && !budgetChanged && !why) return { id: latest.id, status: 'declined' };
+  const r = await pool.request()
+    .input('w', sql.Date, new Date(week)).input('dept', sql.NVarChar(5), dept).input('ref', sql.NVarChar(100), ref)
+    .input('key', sql.NVarChar(100), key).input('b', sql.Decimal(8, 2), b.hrs).input('p', sql.Decimal(8, 2), planned)
+    .input('why', sql.NVarChar(400), why || null).input('who', sql.NVarChar(200), who)
+    .query("INSERT INTO budget_requests (week_monday, dept, ref, ref_key, board_hours, planned_hours, reason, status, requested_by)" +
+      " OUTPUT INSERTED.id VALUES (@w, @dept, @ref, @key, @b, @p, @why, 'pending', @who)");
+  const id = r.recordset[0].id;
+  await writeReqAudit(who, id, null, { id: id, week: week, dept: dept, ref: ref, board: b.hrs, planned: planned, reason: why, status: 'pending' });
+  return { id: id, status: 'pending', extra: r2(planned - b.hrs) };
+}
+
+// Runs the sync without ever failing the save it follows (the entry is already saved and logged).
+async function syncAfterSave(week, dept, ref, who, reason, budgetChanged) {
+  try {
+    return await syncBudgetRequest(week, dept, ref, who, reason, budgetChanged);
+  } catch (e) {
+    console.error('Approval request not updated:', e.message);
+    return { status: 'error', error: e.message };
+  }
+}
+
+// Paul's link: /approve?key=... The key lives only in the app setting APPROVER_KEY (set in Azure, never in this repo).
+function isApprover(key) {
+  const want = process.env.APPROVER_KEY || '';
+  if (!want || !key) return false;
+  const crypto = require('crypto');
+  const a = crypto.createHash('sha256').update(String(key)).digest();
+  const b = crypto.createHash('sha256').update(want).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+// Named function: requests waiting for Paul, plus the latest decisions.
+async function getRequests() {
+  const pool = await getPool();
+  const p = await pool.request().query("SELECT * FROM budget_requests WHERE status = 'pending' ORDER BY week_monday, requested_at");
+  const d = await pool.request().query("SELECT TOP 30 * FROM budget_requests WHERE status <> 'pending' ORDER BY COALESCE(decided_at, updated_at) DESC");
+  const pending = p.recordset.map(reqOut);
+  // Where each pending Ref is planned (days and teams), so Paul can see it on the Board
+  const weeks = {};
+  for (let i = 0; i < pending.length; i++) {
+    const q = pending[i];
+    if (!weeks[q.week]) weeks[q.week] = await getPlannerWeek(q.week);
+    q.where = weeks[q.week].filter(function (e) { return e.dept === q.dept && refKey(e.ref) === q.key; })
+      .map(function (e) { return { day: e.day, team_id: e.team_id, budget: e.budget, id: e.id }; });
+  }
+  return { pending: pending, decided: d.recordset.map(reqOut) };
+}
+
+// Named function: Paul approves or declines a pending request. Only his key can do this.
+async function decideRequest(id, decision, note, key) {
+  if (!isApprover(key)) throw new Error('Only Paul\'s approval link can approve or decline.');
+  if (decision !== 'approve' && decision !== 'decline') throw new Error('Choose approve or decline.');
+  const pool = await getPool();
+  const r = await pool.request().input('id', sql.Int, id).query('SELECT * FROM budget_requests WHERE id = @id');
+  if (!r.recordset.length) throw new Error('That request no longer exists.');
+  const before = reqOut(r.recordset[0]);
+  if (before.status !== 'pending') throw new Error('That request has already been ' + before.status + '.');
+  const status = decision === 'approve' ? 'approved' : 'declined';
+  const why = String(note || '').trim().slice(0, 400);
+  await pool.request().input('id', sql.Int, id).input('s', sql.NVarChar(20), status).input('who', sql.NVarChar(200), APPROVER_NAME)
+    .input('note', sql.NVarChar(400), why || null)
+    .query('UPDATE budget_requests SET status = @s, decided_by = @who, decided_at = SYSUTCDATETIME(), decision_note = @note,' +
+      " updated_at = SYSUTCDATETIME() WHERE id = @id AND status = 'pending'");
+  const after = Object.assign({}, before, { status: status, decided_by: APPROVER_NAME, note: why });
+  await writeReqAudit(APPROVER_NAME, id, before, after);
+  return after;
 }
 
 async function getPlan(week) {
@@ -343,10 +507,11 @@ async function searchBoard(week, teamId, q) {
 }
 
 // ---------- Paul's budget view ----------
-const STATUS_ORDER = { notfound: 0, noref: 1, over: 2, under: 3, match: 4 };
+const STATUS_ORDER = { notfound: 0, noref: 1, over: 2, approved: 3, under: 4, match: 5 };
 const PROBLEMS = ['over', 'notfound', 'noref'];
 const SHOW_OPTIONS = [
-  ['all', 'All panels'], ['problems', 'Problems only (over, not on board, no Ref)'], ['over', 'Over budget'],
+  ['all', 'All panels'], ['problems', 'Problems only (over, not on board, no Ref)'], ['over', 'Over budget (not approved)'],
+  ['approved', 'Approved over budget'],
   ['under', 'Under budget'], ['notfound', 'Not on the Production Board'], ['noref', 'No Ref yet'], ['match', 'Matches budget']
 ];
 
@@ -393,7 +558,7 @@ async function getBudgetView(week, filters) {
       Math.abs(b.diff || 0) - Math.abs(a.diff || 0) || refKey(a.ref).localeCompare(refKey(b.ref));
   });
 
-  const totals = { panels: rows.length, planned: 0, board: 0, diff: 0, counts: { match: 0, over: 0, under: 0, notfound: 0, noref: 0 } };
+  const totals = { panels: rows.length, planned: 0, board: 0, diff: 0, counts: { match: 0, over: 0, under: 0, notfound: 0, noref: 0, approved: 0 } };
   const jobs = {};
   rows.forEach(function (r) {
     totals.planned += r.planned;
@@ -446,7 +611,7 @@ async function budgetWorkbook(view) {
     ' · Day: ' + (f.day === null ? 'all' : DAY_NAMES[f.day] + ' ' + castLabel(addDays(view.week, f.day)).split(' ')[1]) +
     ' · Dept: ' + (f.dept === 'all' ? 'Fix and C&B' : f.dept) +
     ' · Showing: ' + SHOW_OPTIONS.filter(function (o) { return o[0] === f.show; })[0][1];
-  const fills = { over: 'FFFEE2E2', notfound: 'FFFEE2E2', under: 'FFFEF3C7', noref: 'FFFEF3C7', match: 'FFDCFCE7' };
+  const fills = { over: 'FFFEE2E2', notfound: 'FFFEE2E2', under: 'FFFEF3C7', noref: 'FFFEF3C7', match: 'FFDCFCE7', approved: 'FFDBEAFE' };
 
   function sheet(name, title, headers, widths) {
     const ws = wb.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 3 }] });
@@ -563,6 +728,7 @@ async function addEntry(d, who) {
     const after = { id: id, week: week, day: day, team_id: teamId, ref: ref, start: n.start, budget: n.budget, est: n.est, actual: n.actual, rework: n.rework, kg: n.kg };
     await writeAudit(tx, who, id, null, after);
     await tx.commit();
+    after.request = await syncAfterSave(week, dept, ref, who, d.reason, true);
     return after;
   } catch (e) {
     try { await tx.rollback(); } catch (e2) { /* already rolled back */ }
@@ -594,6 +760,8 @@ async function updateEntry(id, d, who) {
     const after = Object.assign({}, before, n);
     await writeAudit(tx, who, id, before, after);
     await tx.commit();
+    const week = isoDate(addDays(before.work_date, -before.day));
+    after.request = await syncAfterSave(week, before.dept, before.ref, who, d.reason, n.budget !== before.budget);
     return after;
   } catch (e) {
     try { await tx.rollback(); } catch (e2) { /* already rolled back */ }
@@ -611,6 +779,7 @@ async function deleteEntry(id, who) {
     await new sql.Request(tx).input('id', sql.Int, id).query('DELETE FROM reo_plan_entries WHERE id = @id');
     await writeAudit(tx, who, id, before, null);
     await tx.commit();
+    await syncAfterSave(isoDate(addDays(before.work_date, -before.day)), before.dept, before.ref, who, null, true);
     return { removed: id };
   } catch (e) {
     try { await tx.rollback(); } catch (e2) { /* already rolled back */ }
@@ -921,7 +1090,7 @@ const WHO_SCRIPT =
   '})();</script>';
 
 function page(title, active, body, extraHead) {
-  const links = [['/board', 'Board'], ['/trends', 'Trends'], ['/week', 'Week view'], ['/budget', 'Budget view'], ['/status', 'Status'], ['/load', 'Load data'], ['/', 'Plan']];
+  const links = [['/board', 'Board'], ['/trends', 'Trends'], ['/week', 'Week view'], ['/budget', 'Budget view'], ['/approve', 'Approvals'], ['/status', 'Status'], ['/load', 'Load data'], ['/', 'Plan']];
   let nav = '';
   links.forEach(function (l) {
     const cls = (l[0] === '/' ? 'cta' : '') + (l[0] === active ? ' on' : '');
@@ -990,7 +1159,7 @@ const COLS = [
 const CHIP_CSS =
   '.chip{border-radius:999px;padding:3px 10px;font-size:12px;font-weight:500;white-space:nowrap}' +
   '.c-match{background:#DCFCE7;color:#14532D}.c-over,.c-notfound{background:#FEE2E2;color:#7F1D1D}' +
-  '.c-under,.c-noref{background:#FEF3C7;color:#78350F}.c-grey{background:#E5E7EB;color:#374151}';
+  '.c-under,.c-noref{background:#FEF3C7;color:#78350F}.c-grey{background:#E5E7EB;color:#374151}.c-approved{background:#DBEAFE;color:#1E3A8A}';
 
 async function weekPage(query) {
   const plan = await getPlan((query.get('week') || '').trim());
@@ -1094,7 +1263,7 @@ async function weekPage(query) {
     'table.pl tr.tot td{background:#E9ECF0;font-weight:600}' +
     'table.pl tr.wk td{background:#DDE3EA;font-weight:600}' +
     'table.pl td.st-over,table.pl td.st-notfound{background:#FEE2E2}' +
-    'table.pl td.st-under,table.pl td.st-noref{background:#FEF3C7}' +
+    'table.pl td.st-under,table.pl td.st-noref{background:#FEF3C7}table.pl td.st-approved{background:#DBEAFE}' +
     '.tm{color:#6B7280}' +
     '</style>';
 
@@ -1104,11 +1273,12 @@ async function weekPage(query) {
     '<span>' + plan.entries.length + ' entries</span>' +
     '<span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">' +
     '<span class="chip c-match">' + (c.match || 0) + ' match</span>' +
-    '<span class="chip c-over">' + (c.over || 0) + ' over</span>' +
+    '<span class="chip c-over">' + (c.over || 0) + ' over' + (c.unapproved ? ' (' + c.unapproved + ' unapproved)' : '') + '</span>' +
+    '<span class="chip c-approved">' + (c.approved || 0) + ' approved over</span>' +
     '<span class="chip c-under">' + (c.under || 0) + ' under</span>' +
     '<span class="chip c-notfound">' + (c.notfound || 0) + ' not on board</span>' +
     '<span class="chip c-noref">' + (c.noref || 0) + ' no Ref</span></span></div>' +
-    '<p style="margin:0 0 10px;color:#4B5563;font-size:13px">Each Ref\'s budget for the week is checked against the Production Board. Red: over budget or not on the board. Amber: under budget or no Ref. Click a Ref to open it, or + to plan that team and day.</p>' +
+    '<p style="margin:0 0 10px;color:#4B5563;font-size:13px">Each Ref\'s budget for the week is checked against the Production Board. Red: over budget (unapproved) or not on the board. Blue: over budget, approved by Paul. Amber: under budget or no Ref. Click a Ref to open it, or + to plan that team and day.</p>' +
     '<div class="wrap"><table class="pl"><thead>' + head1 + head2 + '</thead><tbody>' + weekRow + body + '</tbody></table></div>', css);
 }
 
@@ -1162,6 +1332,7 @@ async function budgetPage(query) {
     esc(signed(t.diff) || '0') + '</b><small>planned minus board</small></div>' +
     '</div>' +
     '<div class="chips"><span class="chip c-over">' + c.over + ' over</span><span class="chip c-notfound">' + c.notfound + ' not on board</span>' +
+    '<span class="chip c-approved">' + c.approved + ' approved over</span>' +
     '<span class="chip c-noref">' + c.noref + ' no Ref</span><span class="chip c-under">' + c.under + ' under</span>' +
     '<span class="chip c-match">' + c.match + ' match</span></div>';
 
@@ -1384,9 +1555,12 @@ function planPage() {
     '.btn2{background:#fff;color:#253C5A;border:1px solid #C6C7C9;border-radius:999px;padding:8px 16px;font-size:14px;font-weight:500;min-height:40px}.btn2:hover{border-color:#253C5A}' +
     '.btn3{background:#fff;color:#B91C1C;border:1px solid #FCA5A5;border-radius:999px;padding:8px 16px;font-size:14px;font-weight:500;min-height:40px}' +
     '.note{border-radius:8px;padding:10px 12px;font-size:13px}' +
-    '.n-red{background:#FEE2E2;color:#7F1D1D}.n-amber{background:#FEF3C7;color:#78350F}.n-green{background:#DCFCE7;color:#14532D}.n-grey{background:#F3F4F6;color:#374151}' +
+    '.n-red{background:#FEE2E2;color:#7F1D1D}.n-amber{background:#FEF3C7;color:#78350F}.n-green{background:#DCFCE7;color:#14532D}.n-grey{background:#F3F4F6;color:#374151}.n-blue{background:#DBEAFE;color:#1E3A8A}' +
     '.entry{border:1px solid #E5E7EB;border-radius:10px;padding:10px 12px;font-size:14px;display:flex;flex-direction:column;gap:8px;background:#fff}' +
     '.entry.open{border-color:#253C5A;box-shadow:0 0 0 1px #253C5A}' +
+    '.entry.unappr{border-color:#DC2626;background:#FEF2F2;box-shadow:inset 4px 0 0 #DC2626}' +
+    '.reason label{font-size:12px;color:#7F1D1D;font-weight:600;display:flex;flex-direction:column;gap:4px}' +
+    '.reason input{padding:9px 10px;border:1px solid #FCA5A5;border-radius:8px;font-size:14px;font-family:inherit;width:100%;box-sizing:border-box;background:#fff}' +
     '.entry .row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}' +
     '.entry .nums{font-size:12px;color:#4B5563}' +
     '.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#14532D;color:#fff;padding:12px 18px;border-radius:10px;font-size:14px;box-shadow:0 4px 16px rgba(0,0,0,.2);display:none;z-index:9;max-width:90vw}' +
@@ -1424,6 +1598,76 @@ function planPage() {
     '</aside></div><div class="toast" id="toast" role="status" aria-live="polite"></div>' +
     '<script src="/plan.js"></script>';
   return page('Plan', '/', body, css);
+}
+
+// Approvals: everyone can see what's waiting; only Paul's link (/approve?key=...) shows the Approve and Decline buttons.
+async function approvePage(query, flash) {
+  const key = query.get('key') || '';
+  const paul = isApprover(key);
+  const setUp = !!process.env.APPROVER_KEY;
+  const teams = {};
+  (await getTeams()).forEach(function (t) { teams[t.id] = t.name; });
+  const r = await getRequests();
+  const self = '/approve' + (paul ? '?key=' + encodeURIComponent(key) : '');
+
+  let pend = '';
+  r.pending.forEach(function (q) {
+    const days = q.where.map(function (w) { return castLabel(addDays(q.week, w.day)) + ' ' + (teams[w.team_id] || '') + ' (' + w.budget + ')'; }).join(', ');
+    const first = q.where[0];
+    const boardHref = '/board?week=' + q.week + (first ? '&day=' + first.day : '');
+    pend += '<div class="rq">' +
+      '<div class="rh"><b>' + esc(q.ref) + '</b><span class="muted">' + esc(q.dept) + ' · week of ' + esc(weekLabel(q.week)) + '</span>' +
+      '<span class="chip c-over">+' + esc(fmtNum(q.extra)) + ' hrs over</span></div>' +
+      '<div class="nums">Planned <b>' + esc(fmtNum(q.planned)) + '</b> hrs · Production Board <b>' + esc(fmtNum(q.board)) + '</b> hrs' +
+      (days ? ' · ' + esc(days) : '') + ' · <a href="' + esc(boardHref) + '">See on the Board</a></div>' +
+      '<div class="why">' + (q.reason ? 'Reason: “' + esc(q.reason) + '”' : '<span class="muted">No reason given</span>') +
+      ' <span class="muted">· ' + esc(q.requested_by || 'Not named') + ', ' + esc(nzTime(q.updated_at)) + '</span></div>' +
+      (paul
+        ? '<form method="post" action="' + esc(self) + '" class="act"><input type="hidden" name="id" value="' + q.id + '">' +
+          '<input name="note" maxlength="400" placeholder="Note for Emerson (optional)" aria-label="Note for ' + esc(q.ref) + '">' +
+          '<button class="ok" name="decision" value="approve">Approve</button><button class="no" name="decision" value="decline">Decline</button></form>'
+        : '') +
+      '</div>';
+  });
+  if (!pend) pend = '<p class="muted">Nothing waiting. Every over-budget panel has been approved or brought back within budget.</p>';
+
+  let done = '';
+  r.decided.forEach(function (q) {
+    const cls = q.status === 'approved' ? 'c-approved' : (q.status === 'declined' ? 'c-over' : 'c-grey');
+    done += '<tr><td><b>' + esc(q.ref) + '</b> <span class="muted">' + esc(q.dept) + '</span></td><td>' + esc(weekLabel(q.week)) + '</td>' +
+      '<td class="n">' + esc(fmtNum(q.planned)) + ' / ' + esc(fmtNum(q.board)) + '</td>' +
+      '<td><span class="chip ' + cls + '">' + esc(q.status) + '</span></td><td>' + esc(q.decided_by) + ', ' + esc(nzTime(q.decided_at)) + '</td>' +
+      '<td>' + esc(q.note) + '</td><td class="muted">' + esc(q.reason) + '</td></tr>';
+  });
+  if (!done) done = '<tr><td colspan="7" class="muted">No decisions yet.</td></tr>';
+
+  const css = '<style>' + CHIP_CSS +
+    '.wrapA{max-width:980px;display:flex;flex-direction:column;gap:18px}' +
+    '.rq{border:1px solid #FCA5A5;background:#FEF2F2;border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:8px;margin-bottom:10px}' +
+    '.rh{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.rh b{font-size:17px}.rh .chip{margin-left:auto}' +
+    '.nums,.why{font-size:13px;color:#374151}' +
+    '.act{display:flex;flex-wrap:wrap;gap:8px;align-items:center}' +
+    '.act input{flex:1 1 220px;padding:9px 12px;border:1px solid #D1D5DB;border-radius:999px;font-size:14px}' +
+    '.act button{border:none;border-radius:999px;padding:10px 22px;font-size:14px;font-weight:500;min-height:44px;color:#fff}' +
+    '.act .ok{background:#166534}.act .no{background:#B91C1C}' +
+    '.who{border-radius:10px;padding:10px 14px;font-size:14px}.who.p{background:#DCFCE7;color:#14532D}.who.v{background:#F3F4F6;color:#374151}' +
+    '.flash{border-radius:10px;padding:10px 14px;font-size:14px;background:#DBEAFE;color:#1E3A8A}.flash.bad{background:#FEE2E2;color:#7F1D1D}' +
+    'table.dz{border-collapse:collapse;width:100%;font-size:13px}table.dz th{text-align:left;font-weight:500;color:#4B5563;border-bottom:2px solid #253C5A;padding:6px 8px}' +
+    'table.dz td{border-bottom:1px solid #EEF0F2;padding:6px 8px;vertical-align:top}table.dz .n{text-align:right;white-space:nowrap}' +
+    '</style>';
+  const banner = paul
+    ? '<div class="who p">Signed in with ' + esc(APPROVER_NAME) + '\'s approval link. Bookmark this page.</div>'
+    : '<div class="who v">' + (setUp ? 'View only. Only ' + esc(APPROVER_NAME) + '\'s approval link can approve or decline.'
+      : 'Approvals are not switched on yet: the APPROVER_KEY setting hasn\'t been added in Azure.') + '</div>';
+  const body = '<div class="wrapA">' +
+    '<div class="card"><h1 style="margin:0 0 6px;font-size:24px">Approvals</h1>' +
+    '<p style="margin:0 0 12px;color:#4B5563;font-size:14px">When planned hours for a panel go over its Production Board budget, the entries still save but stay red as UNAPPROVED until ' + esc(APPROVER_NAME) + ' approves them here. Declined ones stay red until the hours are brought back within budget.</p>' +
+    banner + (flash ? '<div class="flash' + (flash.bad ? ' bad' : '') + '" role="status" style="margin-top:10px">' + esc(flash.msg) + '</div>' : '') + '</div>' +
+    '<section class="card"><h2 style="margin:0 0 12px;font-size:18px">Waiting for approval (' + r.pending.length + ')</h2>' + pend + '</section>' +
+    '<section class="card"><h2 style="margin:0 0 12px;font-size:18px">Recent decisions</h2><div style="overflow-x:auto"><table class="dz">' +
+    '<tr><th>Panel</th><th>Week</th><th class="n">Planned / Board</th><th>Result</th><th>By</th><th>Note</th><th>Reason given</th></tr>' + done + '</table></div></section>' +
+    '</div>';
+  return page('Approvals', '/approve', body, css);
 }
 
 function loadPage() {
@@ -1543,6 +1787,29 @@ const server = http.createServer(async function (req, res) {
       sendJson(res, 200, { ok: true, result: await importReoBoard(buf, who) });
       return;
     }
+    if (url === '/api/requests' && req.method === 'GET') {
+      sendJson(res, 200, { ok: true, result: await getRequests() });
+      return;
+    }
+    const rq = url.match(/^\/api\/requests\/(\d+)\/decide$/);
+    if (rq && req.method === 'POST') {
+      const d = JSON.parse(await readBody(req, 20000));
+      sendJson(res, 200, { ok: true, result: await decideRequest(Number(rq[1]), d.decision, d.note, d.key) });
+      return;
+    }
+    if (url === '/approve' && req.method === 'POST') {
+      const f = new URLSearchParams(await readBody(req, 20000));
+      let flash;
+      try {
+        const out = await decideRequest(Number(f.get('id')), f.get('decision'), f.get('note'), query.get('key'));
+        flash = { msg: out.ref + ' (' + out.dept + ', week of ' + weekLabel(out.week) + '): ' + out.status + '.' };
+      } catch (e) {
+        flash = { msg: e.message, bad: true };
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(await approvePage(query, flash));
+      return;
+    }
     if (url === '/logo.png') {
       res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'max-age=86400' });
       res.end(fs.readFileSync(path.join(__dirname, 'logo.png')));
@@ -1562,6 +1829,7 @@ const server = http.createServer(async function (req, res) {
     else if (url === '/trends') html = await trendsPage(query);
     else if (url === '/status') html = await statusPage();
     else if (url === '/load') html = loadPage();
+    else if (url === '/approve') html = await approvePage(query);
     else { res.writeHead(404); res.end('Not found'); return; }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(html);

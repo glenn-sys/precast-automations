@@ -170,12 +170,14 @@ function renderBoard(plan, day, opts) {
         const title = (e.ref || 'No Ref') + ' · ' + lane.name + ' ' + fmt(b.hrs) + ' hrs' + (people > 1 ? ' ÷ ' + people + ' = ' + b.each + ' hrs each' : '') +
           ' · ' + clock(b.start) + ' to ' + clock(b.end) + (b.guessed ? ' (no start time: placed after the previous one)' : '') +
           (lane.k === 'b' && ck && st !== 'match' ? ' · ' + ck.label : '');
-        const flagCls = lane.k === 'b' && st !== 'match' ? ' st-' + st : '';
+        const unappr = lane.k === 'b' && ck && ck.needsApproval;
+        const flagCls = (lane.k === 'b' && st !== 'match' ? ' st-' + st : '') + (unappr ? ' unappr' : '');
         vis.forEach(function (p, j) {
           const first = j === 0; const last = j === vis.length - 1;
           const h = Math.max(14, y(p[1]) - y(p[0]));
           let inner = '';
-          if (first) inner += '<span class="ref">' + esc(e.ref || '(no Ref)') + '</span>';
+          if (first) inner += '<span class="ref">' + (unappr ? '⚠ ' : '') + esc(e.ref || '(no Ref)') + '</span>';
+          if (first && unappr && h >= 30) inner += '<span class="ua">' + (ck.approval === 'declined' ? 'DECLINED' : 'UNAPPROVED') + '</span>';
           if (last && laid.cols === 1 && h >= 30 && !b.trimmed) {
             inner += '<span class="end" style="color:' + (over ? '#7C2D12' : lane.ink) + '">' + b.each + ' h<br>' +
               (over ? '+' + r2((b.end - DAY_END) / 60) + ' h past' : clock(b.end)) + '</span>';
@@ -257,15 +259,22 @@ function renderBoard(plan, day, opts) {
 
   const dt = new Date(date);
   const longDate = LONG_DAYS[day] + ' ' + dt.getUTCDate() + ' ' + MONTHS[dt.getUTCMonth()] + ' ' + dt.getUTCFullYear();
+  // Over-budget panels this week still waiting for Paul (or declined)
+  const waiting = Object.keys(plan.checks || {}).map(function (k) { return plan.checks[k]; }).filter(function (g) { return g.needsApproval; });
+  const unbar = waiting.length
+    ? '<div class="unbar"><b>' + waiting.length + ' panel' + (waiting.length === 1 ? '' : 's') + ' this week over budget and not approved:</b> ' +
+      esc(waiting.map(function (g) { return g.ref + ' (+' + g.diff + ' hrs' + (g.approval === 'declined' ? ', declined' : '') + ')'; }).join(', ')) +
+      ' <a href="/approve">Approvals</a></div>'
+    : '';
   const body =
-    viewSwitch('board', week) +
+    viewSwitch('board', week) + unbar +
     '<div class="bbar"><h1>' + esc(longDate) + '</h1>' +
     '<form method="get" action="/board" style="margin:0"><input type="hidden" name="day" value="' + day + '"><input type="hidden" name="show" value="' + showStr + '"><input type="hidden" name="rows" value="' + slot + '">' +
     '<select aria-label="Week" name="week" onchange="this.form.submit()">' + weekOpts + '</select></form>' +
     '<div class="days" role="group" aria-label="Day">' + days + '</div>' +
     '<button class="print" onclick="window.print()">Print for the whiteboard</button></div>' +
     '<div class="ctl"><span class="lbl">Show</span>' + showCtl + '<span class="lbl" style="margin-left:12px">Rows</span>' + rowCtl +
-    '<span class="hint">Each bar ends with hours per person and its finish time. An orange foot means it doesn’t fit in the day. A red or amber Budget label means the week total is over or under the Production Board.</span></div>' +
+    '<span class="hint">Each bar ends with hours per person and its finish time. An orange foot means it doesn’t fit in the day. A red or amber Budget label means the week total is over or under the Production Board. A red Budget bar marked UNAPPROVED is over budget and waiting for Paul; blue means Paul approved it.</span></div>' +
     '<div class="boardwrap"><div class="board">' +
     '<div class="times"><div class="thead"></div><div class="lanes"><span style="text-align:right;padding-right:8px">Time</span></div>' +
     '<div class="tcol" style="height:' + height + 'px">' + times + '</div><div class="tot"><span style="text-align:right;padding-right:8px">Totals</span></div></div>' +
@@ -299,6 +308,10 @@ function renderBoard(plan, day, opts) {
     '.bar.cont{border-top-style:dashed}.bar.over{border-bottom:4px solid #C2410C}' +
     '.bar .ref{display:block;background:rgba(255,255,255,.9);font-size:10px;font-weight:700;text-align:center;line-height:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
     '.bar.st-over .ref,.bar.st-notfound .ref{background:#DC2626;color:#fff}.bar.st-under .ref,.bar.st-noref .ref{background:#B45309;color:#fff}' +
+    '.bar.st-approved .ref{background:#1D4ED8;color:#fff}' +
+    '.bar.unappr{background:#FECACA !important;border-color:#DC2626 !important;border-width:2.5px}' +
+    '.bar .ua{display:block;font-size:9px;font-weight:800;color:#7F1D1D;text-align:center;letter-spacing:.04em;line-height:12px}' +
+    '.unbar{background:#FEE2E2;color:#7F1D1D;border:1px solid #FCA5A5;border-radius:10px;padding:10px 14px;font-size:13px;margin:0 0 10px}.unbar a{color:#7F1D1D;font-weight:600}' +
     '.bar .end{position:absolute;left:0;right:0;bottom:2px;font-size:10px;font-weight:700;text-align:center;line-height:12px}' +
     '.empty{position:absolute;left:8px;right:8px;top:12px;font-size:12px;color:#4B5563;text-align:center}' +
     '.tot{display:grid;border-top:2px solid #253C5A;text-align:center;font-size:12px;font-weight:700;background:#E9ECF0}.tot span{padding:5px 0}' +

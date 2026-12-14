@@ -29,10 +29,19 @@ Last updated: 15 Dec 2026, 10:00am.
 - Rules in one place: `RULES` at the top of `server.js`; breaks in `BREAKS` at the top of `board-view.js`.
 - In the workbook each column (Budget, Est, Actual, Rework) can start at its own time, so one panel can be several entries (e.g. PA19 on 7 Dec). The Board view shows them the same way.
 
+## Over-budget approvals (built 15 Dec, Glenn's design for Paul)
+- Paul's problem: Emerson plans hours beyond the Production Board budget. Fix: Emerson plans in the app; budget comes from the live Production Board.
+- Over budget still **saves** (Emerson's workflow doesn't change) but the Ref shows **red, UNAPPROVED** on the Plan screen, Board (bar + banner, also on the printout), Week and Budget views. A request goes to `/approve` automatically; Emerson can add a reason.
+- Paul approves or declines on `/approve?key=...`. The key is the app setting `APPROVER_KEY` (Glenn sets it in Azure; never in the repo). Without the key the page is view only. Optional `APPROVER_NAME` (default Paul).
+- Approved: blue, "Approved over budget", covers up to the hours approved. More hours later: a new request. Declined: stays red until back within budget or a new reason. Back within budget: pending request withdrawn.
+- Table `budget_requests`; named functions `syncBudgetRequest`, `getRequests`, `decideRequest`; every change in `audit_log` (table `budget_requests`). History weeks from the workbook aren't asked about.
+- Email alert to Paul: not built (later).
+
 ## SharePoint link (approved 15 Dec)
 - Read only. File: Production Board_2023.xlsx in the PrecastHQLimited site (address in app setting `BOARD_SHAREPOINT_URL`).
 - **Done:** Sites.Read.All (application) added to app registration `precast-reo-demo` (client ID 4052a8f0-f337-4b5c-9210-b59428a6daeb); **Paul approved it 15 Dec** (shows "Granted for Precast HQ Limited").
-- **Next:** Glenn creates a client secret (Certificates & secrets › New client secret, 24 months) and pastes the Value into the web app's setting `GRAPH_CLIENT_SECRET` himself (Claude never handles keys; never in the repo). Then set `BOARD_SOURCE=sharepoint` (optional `BOARD_REFRESH_MINUTES`, default 10). Test first with "Try SharePoint now" on `/load`.
+- **Live since 15 Dec:** secret `reo-planner-sharepoint` (expires 14/12/2028) in `GRAPH_CLIENT_SECRET`, `BOARD_SOURCE=sharepoint`. `BOARD_SHAREPOINT_URL` must be the `/sites/PrecastHQLimited/_layouts/15/Doc.aspx?...` form (the `/:x:/r/` share link fails).
+- **App now on the live database `reo-demo`** (15 Dec, `DB_NAME=reo-demo`). Production Board loaded (1,307 panels). Reo workbook not imported yet.
 - It refreshes on start and every 10 minutes, only when the file changed. Read only: never writes to the workbook.
 
 ## Daily budget-check email (Power Automate)
