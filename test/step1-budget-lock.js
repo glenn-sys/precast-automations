@@ -12,6 +12,10 @@ const PANELS = [
   { ref: 'TZERO', cast: '2026-12-18', fix: 0, cb: 0, kg: 10, job: '9002' },
   { ref: 'TFAR', cast: '2027-02-05', fix: 6, kg: 50, job: '9003' },
   { ref: 'TSOON', cast: '2026-12-16', fix: 5, kg: 90, job: '9004' },
+  { ref: 'TB1', cast: '2026-11-20', fix: 1, kg: 10, job: '9005' },
+  { ref: 'TB1', cast: '2026-12-18', fix: 0.82, kg: 8, job: '9006' },
+  { ref: 'TV15', cast: '2026-12-17', fix: 1.42, job: '9007' },
+  { ref: 'TV15', cast: '2026-12-24', fix: 1.42, job: '9007' },
   { ref: 'THIST', cast: '2026-12-17', fix: 10, kg: 200, job: '9004' }
 ];
 let base; let pass = 0; const fails = [];
@@ -119,6 +123,19 @@ async function main() {
     ok('can be planned, with a budget of 0', a.ok && a.result.budget === 0, a);
     const b = await add('TZERO', 1, 1);
     ok('but only once', !b.ok && /Mon 14\/12 Team 1/.test(b.error), b);
+  });
+
+  await group('Same panel number used again', async function () {
+    standIn.seedEntry({ week_monday: '2026-11-16', work_date: '2026-11-20', team_id: 4, ref: 'TB1', budget_hours: 1 });
+    const a = await add('TB1', 0, 1);
+    ok('another job\'s panel 4 weeks earlier doesn\'t use up this one', a.ok && a.result.budget === 0.82, a);
+    const b = await add('TB1', 1, 2);
+    ok('and this one still only goes in once', !b.ok && /Mon 14\/12 Team 1/.test(b.error) && !/Team 4/.test(b.error), b);
+    const c = await add('TV15', 0, 1, { hours: 1.42 });
+    const d = await add('TV15', 0, 1, { week: NEXT });
+    ok('cast twice on one job, a week apart: 1.42 each', c.ok && d.ok && d.result.budget === 1.42, [c, d]);
+    const e = await add('TV15', 1, 1, { week: NEXT });
+    ok('a third is refused', !e.ok, e);
   });
 
   await group('Search and other entries', async function () {

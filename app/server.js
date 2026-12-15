@@ -544,11 +544,19 @@ async function getPlacedRange(from, to) {
   return by;
 }
 
-// exceptId leaves one entry out (the one being changed).
-function placedFor(by, dept, key, cast, exceptId) {
-  const from = addDays(cast, -PLACED_BEFORE);
-  const to = addDays(cast, PLACED_AFTER);
-  const list = (by[dept + '|' + key] || []).filter(function (x) { return x.date >= from && x.date <= to && x.id !== exceptId; });
+// Jobs do reuse panel numbers (e.g. two jobs a few weeks apart), and an entry only carries the Ref. So an entry is taken to be
+// for the next one cast on or after its day, and isn't counted when that is another job's panel.
+// b is the panel's board budget (from boardBudget). exceptId leaves one entry out (the one being changed).
+function placedFor(by, dept, key, b, board, exceptId) {
+  const from = addDays(b.cast, -PLACED_BEFORE);
+  const to = addDays(b.cast, PLACED_AFTER);
+  const casts = board.byRef[key] || []; // in cast date order
+  const list = (by[dept + '|' + key] || []).filter(function (x) {
+    if (x.date < from || x.date > to || x.id === exceptId) return false;
+    const next = casts.filter(function (c) { return c.cast >= x.date; });
+    if (!next.length) return casts[casts.length - 1].job === b.job;
+    return next.some(function (c) { return c.cast === next[0].cast && c.job === b.job; });
+  });
   let hrs = 0;
   let kg = 0;
   list.forEach(function (x) { hrs += x.hrs; kg += x.kg; });
@@ -629,7 +637,7 @@ async function searchBoard(week, teamId, q) {
     seen[it.key] = true;
     const b = boardBudget(board, it.key, dept, week);
     if (!b) return;
-    const pl = placedFor(placed, dept, it.key, b.cast);
+    const pl = placedFor(placed, dept, it.key, b, board);
     out.push({ ref: it.ref, job: b.job, cast: b.cast, kg: b.kg, hrs: b.hrs, planned: pl.hrs, left: r2(Math.max(0, b.hrs - pl.hrs)),
       full: allPlaced(b.hrs, pl), where: placedText(pl.list, teamNames), outside: b.outside });
   });
@@ -835,7 +843,8 @@ async function addEntry(d, who) {
     // The budget is never typed: it is what the Production Board has for this panel, less what's already placed.
     // d.hours can be lower, to share the cage with another team or day. Any budget sent is ignored.
     const key = refKey(ref);
-    const b = boardBudget(await getBoard(), key, dept, week);
+    const board = await getBoard();
+    const b = boardBudget(board, key, dept, week);
     if (!b) throw new Error(ref + ' is not on the Production Board near this week, so it can\'t be planned.');
     itemId = b.itemId;
     const date = addDays(week, day);
@@ -844,7 +853,7 @@ async function addEntry(d, who) {
     // Outside these dates it wouldn't be counted, so it could be planned twice
     if (date < from) throw new Error(ref + ' is scheduled to cast ' + castLabel(b.cast) + '. It can be planned from ' + castLabel(from) + '.');
     if (date > to) throw new Error(ref + ' was scheduled to cast ' + castLabel(b.cast) + ', more than 2 weeks before this day. Check it\'s the right panel.');
-    const pl = placedFor(await getPlacedRange(from, to), dept, key, b.cast);
+    const pl = placedFor(await getPlacedRange(from, to), dept, key, b, board);
     const left = r2(b.hrs - pl.hrs);
     if (allPlaced(b.hrs, pl)) {
       throw new Error(ref + ' is already planned: ' + placedText(pl.list, await getTeamNames()) + '. Its budget is ' + b.hrs + ' hrs' +
@@ -890,12 +899,13 @@ async function addEntry(d, who) {
 async function shareHours(before, d, n) {
   const week = addDays(before.work_date, -before.day);
   const key = refKey(before.ref);
-  const b = boardBudget(await getBoard(), key, before.dept, week);
+  const board = await getBoard();
+  const b = boardBudget(board, key, before.dept, week);
   const was = before.budget || 0;
   let pl = null;
   let left = 0;
   if (b) {
-    pl = placedFor(await getPlacedRange(addDays(b.cast, -PLACED_BEFORE), addDays(b.cast, PLACED_AFTER)), before.dept, key, b.cast, before.id);
+    pl = placedFor(await getPlacedRange(addDays(b.cast, -PLACED_BEFORE), addDays(b.cast, PLACED_AFTER)), before.dept, key, b, board, before.id);
     left = r2(b.hrs - pl.hrs);
   }
   // Going down is always allowed, even if it's still over (a line from the workbook, or the board's hours were cut)
