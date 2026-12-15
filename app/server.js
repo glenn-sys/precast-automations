@@ -291,7 +291,7 @@ async function checkWeek(week, entries) {
         if (Math.abs(g.diff) <= RULES.matchTolerance) { g.status = 'match'; g.label = 'Matches budget'; }
         else if (g.diff > 0) { g.status = 'over'; g.label = 'Over by ' + g.diff + ' hrs'; }
         else { g.status = 'under'; g.label = 'Under by ' + r2(-g.diff) + ' hrs'; }
-        if (g.status === 'over' && g.screen) applyApproval(g, requests[g.dept + '|' + refKey(g.ref)]);
+        if (g.status === 'over' && (g.screen || week >= APPROVALS_FROM)) applyApproval(g, requests[g.dept + '|' + refKey(g.ref)]);
       }
     }
     counts[g.status]++;
@@ -324,6 +324,33 @@ function applyApproval(g, req) {
 
 // ---------- over-budget approvals (Paul) ----------
 const APPROVER_NAME = process.env.APPROVER_NAME || 'Paul';
+// From this week on, every overspend goes to Paul, whether planned in the app or in the Reo workbook (Glenn, 15 Dec).
+// Earlier weeks are history: shown red, never asked about.
+const APPROVALS_FROM = process.env.APPROVALS_FROM || '2026-12-14';
+
+// Named function: make sure every overspend from APPROVALS_FROM on has a request, and withdraw ones back within budget.
+// Runs after a workbook import, after each Production Board refresh, and when the app starts.
+async function syncAllRequests(who) {
+  const weeks = (await getPlannerWeeks()).filter(function (w) { return w >= APPROVALS_FROM; });
+  let checked = 0;
+  for (let i = 0; i < weeks.length; i++) {
+    const seen = {};
+    const entries = await getPlannerWeek(weeks[i]);
+    for (let j = 0; j < entries.length; j++) {
+      const e = entries[j];
+      const k = e.dept + '|' + refKey(e.ref);
+      if (!e.ref || seen[k]) continue;
+      seen[k] = true;
+      await syncBudgetRequest(weeks[i], e.dept, e.ref, who, null, false);
+      checked++;
+    }
+  }
+  return { weeks: weeks.length, refsChecked: checked };
+}
+
+async function syncAllQuietly(who) {
+  try { return await syncAllRequests(who); } catch (e) { console.error('Approval requests not updated:', e.message); return null; }
+}
 
 function reqOut(x) {
   return {
@@ -377,6 +404,7 @@ async function syncBudgetRequest(week, dept, ref, who, reason, budgetChanged) {
     return null;
   }
   if (latest && latest.status === 'pending') {
+    if (!why && latest.planned === planned && latest.board === b.hrs) return { id: latest.id, status: 'pending', extra: r2(planned - b.hrs) };
     await pool.request().input('id', sql.Int, latest.id).input('p', sql.Decimal(8, 2), planned).input('b', sql.Decimal(8, 2), b.hrs)
       .input('why', sql.NVarChar(400), why || null).input('who', sql.NVarChar(200), who)
       .query('UPDATE budget_requests SET planned_hours = @p, board_hours = @b, reason = COALESCE(@why, reason), requested_by = @who,' +
@@ -538,7 +566,7 @@ async function searchBoard(week, teamId, q) {
 const STATUS_ORDER = { notfound: 0, noref: 1, over: 2, approved: 3, under: 4, match: 5 };
 const PROBLEMS = ['over', 'notfound', 'noref'];
 const SHOW_OPTIONS = [
-  ['all', 'All panels'], ['problems', 'Problems only (over, not on board, no Ref)'], ['over', 'Over budget (not approved)'],
+  ['all', 'All panels'], ['problems', 'Problems only (over, not on board, no Ref)'], ['over', 'Over budget (not approved yet)'],
   ['approved', 'Approved over budget'],
   ['under', 'Under budget'], ['notfound', 'Not on the Production Board'], ['noref', 'No Ref yet'], ['match', 'Matches budget']
 ];
@@ -831,7 +859,9 @@ async function syncBoard(buffer, meta, who) {
   if (syncing) throw new Error('A Production Board refresh is already running. Try again in a minute.');
   syncing = true;
   try {
-    return await syncBoardRun(buffer, meta, who);
+    const out = await syncBoardRun(buffer, meta, who);
+    if (!out.unchanged) await syncAllQuietly('Production Board refresh');
+    return out;
   } finally {
     syncing = false;
   }
@@ -1086,6 +1116,7 @@ async function importReoBoard(buffer, who) {
       .input('after', sql.NVarChar(sql.MAX), JSON.stringify(result))
       .query("INSERT INTO audit_log (who, table_name, record_id, after_json) VALUES (@who, 'reo_import', 'reo workbook', @after)");
     await tx.commit();
+    await syncAllQuietly('Reo workbook');
     return result;
   } catch (e) {
     try { await tx.rollback(); } catch (e2) { /* already rolled back */ }
@@ -1909,6 +1940,7 @@ const server = http.createServer(async function (req, res) {
 if (require.main === module) {
   server.listen(process.env.PORT || 8080);
   startBoardTimer();
+  setTimeout(function () { syncAllQuietly('Reo Planner start-up'); }, 20000);
 }
 
-module.exports = { server: server, renderPlanPage: planPage, statusPage: statusPage, loadPage: loadPage };
+module.exports = { server: server, renderPlanPage: planPage, statusPage: statusPage, loadPage: loadPage, syncAllRequests: syncAllRequests };

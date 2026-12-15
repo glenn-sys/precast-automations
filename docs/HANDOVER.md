@@ -35,7 +35,8 @@ Last updated: 15 Dec 2026, 10:00am.
 - Paul approves or declines on `/approve` after entering a **4-digit PIN** (Glenn's call, 15 Dec). The PIN is the app setting `APPROVER_PIN` (Glenn sets it in Azure; never in the repo). The device then stays signed in for 90 days. 5 wrong PINs lock PIN entry for 15 minutes. Without the PIN the page is view only. Optional `APPROVER_NAME` (default Paul).
 - A 4-digit PIN is light security; fine while the data isn't sensitive. Move approval to Paul's Microsoft sign-in later.
 - Approved: blue, "Approved over budget", covers up to the hours approved. More hours later: a new request. Declined: stays red until back within budget or a new reason. Back within budget: pending request withdrawn.
-- Table `budget_requests`; named functions `syncBudgetRequest`, `getRequests`, `decideRequest`; every change in `audit_log` (table `budget_requests`). History weeks from the workbook aren't asked about.
+- Table `budget_requests`; named functions `syncBudgetRequest`, `getRequests`, `decideRequest`; every change in `audit_log` (table `budget_requests`). 
+- From the week of 14 Dec (`APPROVALS_FROM`, default 2026-12-14) **every** overspend goes to Paul, planned in the app or in the workbook (Glenn, 15 Dec). Earlier weeks stay as history: red, never asked about. `syncAllRequests` runs after a workbook import, after each Production Board refresh, and 20 s after start-up. Not live for Emerson yet: Glenn is showing Paul first.
 - Email alert to Paul: not built (later).
 - Reo workbook can be imported straight from SharePoint: setting `REO_SHAREPOINT_URL`, button "Import from SharePoint now" on `/load` (read only). Share-link addresses (`/:x:/r/...`) now work too.
 
