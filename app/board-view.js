@@ -282,10 +282,12 @@ function renderBoard(plan, day, opts) {
     '<div id="qp" class="qp" hidden role="dialog" aria-label="Plan a panel">' +
     '<div class="qph"><b id="qpT"></b><button id="qpX" aria-label="Close">×</button></div>' +
     '<input id="qpQ" autocomplete="off" placeholder="Job number or panel, e.g. 1171 or PA37" aria-label="Job number or panel">' +
-    '<label class="qpe">Est hrs (optional) <input id="qpE" type="number" step="0.01" min="0" inputmode="decimal"></label>' +
+    '<div class="qpr"><label class="qpe">Est hrs (optional) <input id="qpE" type="number" step="0.01" min="0" inputmode="decimal"></label>' +
+    '<label class="qpe">Hours <input id="qpH" class="grey" type="number" step="0.01" min="0" inputmode="decimal" aria-describedby="qpHn"></label></div>' +
+    '<div id="qpHn" class="qphn"></div>' +
     '<div id="qpM" class="qpm" role="status"></div><div id="qpL" class="qpl"></div></div>' +
     '<script>(function(){var W=' + JSON.stringify(week) + ',D=' + day + ',SLOT=' + slot + ',ROW=' + rowPx + ',START=' + DAY_START + ',DATE=' + JSON.stringify(date) + ';' +
-    'var pop=document.getElementById("qp"),Q=document.getElementById("qpQ"),E=document.getElementById("qpE"),L=document.getElementById("qpL"),M=document.getElementById("qpM"),cur=null,mark=null,tm=null,res=[],ready=false,want=false,busy=false;' +
+    'var pop=document.getElementById("qp"),Q=document.getElementById("qpQ"),E=document.getElementById("qpE"),H=document.getElementById("qpH"),HN=document.getElementById("qpHn"),L=document.getElementById("qpL"),M=document.getElementById("qpM"),cur=null,mark=null,tm=null,res=[],ready=false,want=false,busy=false,own=false;' +
     'var DN=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];' +
     'function dl(iso){var d=new Date(iso);return DN[d.getUTCDay()]+" "+d.getUTCDate()+"/"+(d.getUTCMonth()+1);}' +
     'function hm(m){var h=Math.floor(m/60),x=m%60;return (h<10?"0":"")+h+":"+(x<10?"0":"")+x;}' +
@@ -294,7 +296,7 @@ function renderBoard(plan, day, opts) {
     'function close(){pop.hidden=true;if(mark){mark.remove();mark=null;}cur=null;}' +
     'function open(tb,m,ev){close();cur={team:Number(tb.dataset.team),m:m};' +
     ' mark=document.createElement("div");mark.className="slotmark";mark.style.top=((m-START)/SLOT*ROW)+"px";mark.style.height=ROW+"px";tb.appendChild(mark);' +
-    ' document.getElementById("qpT").textContent=tb.dataset.name+" · "+ck(m);Q.value="";E.value="";M.textContent="";M.className="qpm";' +
+    ' document.getElementById("qpT").textContent=tb.dataset.name+" · "+ck(m);Q.value="";E.value="";H.value="";own=false;M.textContent="";M.className="qpm";' +
     ' pop.hidden=false;pop.style.left=Math.max(8,Math.min(ev.clientX+12,window.innerWidth-356))+"px";pop.style.top=Math.max(8,Math.min(ev.clientY-20,window.innerHeight-430))+"px";Q.focus();find();}' +
     'function draw(){var h="";res.forEach(function(o,i){var done=o.full,late=o.cast<=DATE;' +
     ' h+="<button data-i=\\""+i+"\\""+(done?" disabled":"")+"><span class=r>"+es(o.ref)+"</span><span class=j>"+es(o.job)+"</span>"+' +
@@ -302,18 +304,27 @@ function renderBoard(plan, day, opts) {
     ' "<span class=h>"+(done?"planned":!o.hrs?"no budget on the board":(o.planned>0?o.left+" of "+o.hrs+" hrs left":o.hrs+" hrs"))+"</span>"+' +
     ' (o.where?"<span class=w>Planned: "+es(o.where)+"</span>":"")+"</button>";});' +
     ' L.innerHTML=h||"<div class=none2>No panel on the Production Board matches.</div>";}' +
-    'function pick(){var o=res.filter(function(x){return !x.full;})[0];if(o)add(o);}' +
+    // Hours: shows what's left on the panel Enter would add, greyed. Only touched to share a cage: own = someone typed their own.
+    'function first(){return res.filter(function(x){return !x.full;})[0];}' +
+    'function hrs(){var o=ready?first():null;if(!own)H.value=o&&o.hrs?o.left:"";H.classList.toggle("grey",!own&&document.activeElement!==H);' +
+    ' var hi=own&&o&&o.hrs&&Number(H.value)>o.left;HN.className="qphn"+(hi?" hi":"");' +
+    ' HN.textContent=!o||!o.hrs?"":hi?o.ref+" only has "+o.left+" hrs left":own?o.ref+": "+H.value+" of "+o.left+" hrs, the rest stays to plan":"What’s left on "+o.ref+". Lower it to share the cage.";}' +
+    'function hrs2(){var v=H.value;hrs();if(!own)H.value=v;}' +
+    'function pick(){var o=first();if(o)add(o);}' +
     // Enter before the list has caught up waits for it, so it never adds a panel from the old list
     'function find(){clearTimeout(tm);ready=false;want=false;tm=setTimeout(function(){if(!cur)return;var q=Q.value;fetch("/api/search?week="+W+"&team="+cur.team+"&q="+encodeURIComponent(q)).then(function(r){return r.json();}).then(function(j){' +
-    ' if(!cur||q!==Q.value)return;res=j.ok?j.result.results:[];ready=true;draw();if(!j.ok){M.textContent=j.error;M.className="qpm bad";}if(want){want=false;pick();}});},150);}' +
+    ' if(!cur||q!==Q.value)return;res=j.ok?j.result.results:[];ready=true;draw();hrs();if(!j.ok){M.textContent=j.error;M.className="qpm bad";}if(want){want=false;pick();}});},150);}' +
     'function add(o){if(!cur||busy)return;busy=true;M.textContent="Adding "+o.ref+"…";M.className="qpm";' +
-    ' fetch("/api/entries",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({week:W,day:D,team_id:cur.team,ref:o.ref,start:hm(cur.m),est:E.value})})' +
+    ' var b={week:W,day:D,team_id:cur.team,ref:o.ref,start:hm(cur.m),est:E.value};if(own&&H.value!=="")b.hours=H.value;' +
+    ' fetch("/api/entries",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)})' +
     ' .then(function(r){return r.json();}).then(function(j){if(j.ok){sessionStorage.setItem("reoScroll",String(window.scrollY));location.reload();}else{busy=false;M.textContent=j.error;M.className="qpm bad";}})' +
     ' .catch(function(e){busy=false;M.textContent=e.message;M.className="qpm bad";});}' +
     'document.querySelectorAll(".tbody[data-team]").forEach(function(tb){tb.addEventListener("click",function(ev){if(ev.target.closest(".bar"))return;' +
     ' var r=tb.getBoundingClientRect();var row=Math.floor((ev.clientY-r.top)/ROW);if(row<0)return;open(tb,START+row*SLOT,ev);});});' +
     'Q.addEventListener("input",find);' +
-    'Q.addEventListener("keydown",function(ev){if(ev.key==="Enter"){if(ready)pick();else want=true;}});' +
+    '[Q,E,H].forEach(function(x){x.addEventListener("keydown",function(ev){if(ev.key==="Enter"){if(ready)pick();else want=true;}});});' +
+    'H.addEventListener("focus",function(){hrs();H.select();});H.addEventListener("blur",hrs);' +
+    'H.addEventListener("input",function(){M.textContent="";M.className="qpm";own=H.value!=="";hrs2();});' +
     'L.addEventListener("click",function(ev){var b=ev.target.closest("button[data-i]");if(b&&!b.disabled)add(res[Number(b.dataset.i)]);});' +
     'document.getElementById("qpX").onclick=close;document.addEventListener("keydown",function(ev){if(ev.key==="Escape")close();});' +
     'var sy=sessionStorage.getItem("reoScroll");if(sy){sessionStorage.removeItem("reoScroll");window.scrollTo(0,Number(sy));}' +
@@ -362,6 +373,8 @@ function renderBoard(plan, day, opts) {
     '.qph button{border:none;background:none;font-size:22px;line-height:1;cursor:pointer;color:#374151;min-width:32px;min-height:32px}' +
     '.qp input{font-family:inherit;font-size:15px;padding:9px 10px;border:1px solid #9CA3AF;border-radius:8px;box-sizing:border-box;width:100%}' +
     '.qpe{font-size:12px;color:#374151;display:flex;align-items:center;gap:8px}.qpe input{width:90px;padding:6px 8px;font-size:14px}' +
+    '.qpr{display:flex;justify-content:space-between;gap:8px}.qpr .qpe input{width:72px}.qpe input.grey{background:#F3F4F6;color:#6B7280}' +
+    '.qphn{font-size:11px;color:#4B5563;min-height:15px}.qphn.hi{color:#B91C1C;font-weight:600}' +
     '.qpm{font-size:12px;color:#374151;min-height:0}.qpm.bad{background:#FEE2E2;color:#7F1D1D;border-radius:8px;padding:8px}' +
     '.qpl{max-height:250px;overflow-y:auto;display:flex;flex-direction:column;gap:4px}' +
     '.qpl button{display:grid;grid-template-columns:auto 1fr auto;gap:2px 8px;align-items:baseline;text-align:left;font-family:inherit;border:1px solid #D1D5DB;background:#fff;border-radius:8px;padding:7px 9px;cursor:pointer;color:#1F2328}' +
