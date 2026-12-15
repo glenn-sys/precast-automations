@@ -37,6 +37,7 @@ Last updated: 15 Dec 2026, 10:00am.
 - Approved: blue, "Approved over budget", covers up to the hours approved. More hours later: a new request. Declined: stays red until back within budget or a new reason. Back within budget: pending request withdrawn.
 - Table `budget_requests`; named functions `syncBudgetRequest`, `getRequests`, `decideRequest`; every change in `audit_log` (table `budget_requests`). History weeks from the workbook aren't asked about.
 - Email alert to Paul: not built (later).
+- Reo workbook can be imported straight from SharePoint: setting `REO_SHAREPOINT_URL`, button "Import from SharePoint now" on `/load` (read only). Share-link addresses (`/:x:/r/...`) now work too.
 
 ## SharePoint link (approved 15 Dec)
 - Read only. File: Production Board_2023.xlsx in the PrecastHQLimited site (address in app setting `BOARD_SHAREPOINT_URL`).

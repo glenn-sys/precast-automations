@@ -20,6 +20,7 @@
 //   POST   /api/board/upload                   refresh the Production Board from an uploaded .xlsx (body = the file)
 //   POST   /api/board/refresh                  refresh the Production Board from SharePoint now
 //   POST   /api/reo/import                     import history entries and staff from the Reo workbook (body = the file)
+//   POST   /api/reo/sharepoint                 the same, read straight from SharePoint (REO_SHAREPOINT_URL)
 //   GET    /api/requests                       over-budget requests waiting for Paul, plus recent decisions
 //   POST   /api/requests/:id/decide            Paul approves or declines ({ decision, note, pin }); needs Paul's PIN or his signed-in device
 // Over budget (15 Dec): entries still save, but stay UNAPPROVED (red) until Paul approves on /approve with his PIN (APPROVER_PIN setting).
@@ -1022,6 +1023,17 @@ async function setCrew(d, who) {
 // ---------- import from the Reo Digital Planning Board (adds only: never replaces anything already in the app) ----------
 // Weeks already in the app are skipped, so entries made on the Plan screen are never overwritten.
 // Staff are added only for team-days that have none yet.
+// Named function: import history and staff straight from the live Reo workbook in SharePoint (read only; never writes to it).
+async function importReoFromSharePoint(who) {
+  const url = process.env.REO_SHAREPOINT_URL;
+  if (!url) throw new Error('No SharePoint address for the Reo workbook yet (REO_SHAREPOINT_URL).');
+  const f = await sharepoint.fetchFileByUrl(url);
+  const out = await importReoBoard(f.buffer, who);
+  out.file = f.name;
+  out.modified = f.modified;
+  return out;
+}
+
 async function importReoBoard(buffer, who) {
   const weeks = await reader.readReoBoard(buffer);
   const pool = await getPool();
@@ -1719,8 +1731,9 @@ function loadPage() {
     '<section style="' + card + '"><h2 style="margin-top:0;font-size:18px">Reo Digital Planning Board (history and staff)</h2>' +
     '<p>Adds the weeks from the workbook that aren\'t in the app yet, and the staff on each team each day. ' +
     '<b>Weeks already in the app are skipped</b>, so nothing entered on the Plan screen is ever overwritten. Staff are only added where a team-day has none.</p>' +
+    (process.env.REO_SHAREPOINT_URL ? '<p>Linked to SharePoint (read only):</p><p><button id="reoSp" style="' + btn + '">Import from SharePoint now</button></p><p class="muted">Or upload a copy instead:</p>' : '') +
     '<p><label for="reoFile"><b>Choose the workbook</b> (Reo_Digital_Planning_Board_2026.xlsx)</label><br><input type="file" id="reoFile" accept=".xlsx"></p>' +
-    '<p><button id="reoGo" style="' + btn + '">Import</button></p><p id="reoMsg" role="status"></p></section>' +
+    '<p><button id="reoGo" style="' + btn + (process.env.REO_SHAREPOINT_URL ? ';background:#fff;color:#253C5A;border:1px solid #C6C7C9' : '') + '">Import this file</button></p><p id="reoMsg" role="status"></p></section>' +
     '<script>' +
     'function show(id,ok,html){document.getElementById(id).innerHTML="<span class="+(ok?"ok":"bad")+">"+html+"</span>";}' +
     'function boardMsg(r){return r.unchanged?"No change since the last refresh.":"Done: "+r.panels+" panels on the board ("+r.added+" new, "+r.changed+" changed or removed), "+r.flagged+" rows couldn\'t be read. <a href=/status>See status</a>";}' +
@@ -1730,6 +1743,9 @@ function loadPage() {
     ' try{var j=await send("/api/board/upload?name="+encodeURIComponent(f.name),f);if(j.ok)show("pbMsg",true,boardMsg(j.result));else show("pbMsg",false,j.error);}catch(e){show("pbMsg",false,e.message);}};' +
     'var sp=document.getElementById("spGo");if(sp)sp.onclick=async function(){document.getElementById("pbMsg").textContent="Reading from SharePoint…";' +
     ' try{var j=await send("/api/board/refresh","");if(j.ok)show("pbMsg",true,boardMsg(j.result));else show("pbMsg",false,j.error);}catch(e){show("pbMsg",false,e.message);}};' +
+    'function reoMsg(r){return "Done: "+r.entries+" entries added from "+r.weeksAdded.length+" weeks"+(r.weeksSkipped.length?" ("+r.weeksSkipped.length+" weeks already in the app, skipped)":"")+", "+r.crewNames+" staff names added. <a href=/board>Open the Board view</a>";}' +
+    'var rs=document.getElementById("reoSp");if(rs)rs.onclick=async function(){document.getElementById("reoMsg").textContent="Reading the Reo workbook from SharePoint…";' +
+    ' try{var j=await send("/api/reo/sharepoint","");if(j.ok)show("reoMsg",true,reoMsg(j.result));else show("reoMsg",false,j.error);}catch(e){show("reoMsg",false,e.message);}};' +
     'document.getElementById("reoGo").onclick=async function(){var f=document.getElementById("reoFile").files[0];if(!f){show("reoMsg",false,"Choose the file first.");return;}' +
     ' document.getElementById("reoMsg").textContent="Reading the workbook…";' +
     ' try{var j=await send("/api/reo/import",f);if(!j.ok){show("reoMsg",false,j.error);return;}var r=j.result;' +
@@ -1813,6 +1829,10 @@ const server = http.createServer(async function (req, res) {
     }
     if (url === '/api/board/status' && req.method === 'GET') {
       sendJson(res, 200, { ok: true, result: await getBoardStatus() });
+      return;
+    }
+    if (url === '/api/reo/sharepoint' && req.method === 'POST') {
+      sendJson(res, 200, { ok: true, result: await importReoFromSharePoint(who) });
       return;
     }
     if (url === '/api/reo/import' && req.method === 'POST') {

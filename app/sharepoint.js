@@ -2,6 +2,7 @@
 // Needs Precast's admin approval for the app to read SharePoint files (Microsoft Graph, Sites.Read.All).
 // Settings (in Azure, never in this repo):
 //   BOARD_SHAREPOINT_URL   the workbook's address, as copied from the browser
+//   REO_SHAREPOINT_URL     the Reo Digital Planning Board's address (for Import from SharePoint on /load)
 //   GRAPH_CLIENT_SECRET    optional: a secret for the app registration (GRAPH_CLIENT_ID). Without it, the app's own Azure identity is used.
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 const TENANT = process.env.GRAPH_TENANT_ID || '1952a943-42cf-4ced-bc6d-0aba5682af09';
@@ -66,6 +67,8 @@ async function findFile(url) {
     if (e.code === 'not_allowed') throw e;
   }
   const u = new URL(url);
+  // A share link copied from the address bar starts /:x:/r/sites/...; the site path is the same without that prefix.
+  u.pathname = u.pathname.replace(/^\/:[a-z]:\/[a-z]\//, '/');
   const site = (u.pathname.match(/^\/sites\/[^/]+/) || [])[0];
   const fileName = u.searchParams.get('file') || decodeURIComponent(u.pathname.split('/').pop());
   const docId = (u.searchParams.get('sourcedoc') || '').replace(/[{}]/g, '').toLowerCase();
@@ -97,4 +100,21 @@ async function fetchBoardFile(lastModified, retried) {
   return { buffer: buffer, modified: modified, name: meta.name };
 }
 
-module.exports = { fetchBoardFile: fetchBoardFile };
+// Any other workbook by its SharePoint address (read only). Used for the Reo Digital Planning Board (REO_SHAREPOINT_URL).
+const foundByUrl = {};
+async function fetchFileByUrl(url, retried) {
+  if (!url) throw new Error('No SharePoint address set.');
+  if (!foundByUrl[url]) foundByUrl[url] = await findFile(url);
+  const f = foundByUrl[url];
+  let meta;
+  try {
+    meta = await graph('/drives/' + f.driveId + '/items/' + f.itemId + '?$select=id,name,lastModifiedDateTime,size');
+  } catch (e) {
+    if (e.status === 404 && !retried) { delete foundByUrl[url]; return fetchFileByUrl(url, true); }
+    throw e;
+  }
+  const buffer = await graph('/drives/' + f.driveId + '/items/' + f.itemId + '/content', true);
+  return { buffer: buffer, modified: meta.lastModifiedDateTime, name: meta.name };
+}
+
+module.exports = { fetchBoardFile: fetchBoardFile, fetchFileByUrl: fetchFileByUrl };
