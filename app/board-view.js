@@ -122,10 +122,8 @@ function renderBoard(plan, day, opts) {
   const crewBy = {};
   (plan.crew || []).forEach(function (c) { if (c.day === day) crewBy[c.team_id] = c.members; });
   const dayEntries = plan.entries.filter(function (e) { return e.day === day; });
-  const shown = plan.teams.filter(function (t) {
-    return (crewBy[t.id] || []).length || dayEntries.some(function (e) { return e.team_id === t.id; });
-  });
-  const hidden = plan.teams.filter(function (t) { return shown.indexOf(t) < 0; }).map(function (t) { return t.name; });
+  // Every team shows, so any of them can be planned by clicking a time slot (empty ones are left off the printout)
+  const shown = plan.teams;
 
   const link = function (over) {
     return '/board?week=' + week + '&day=' + (over.day !== undefined ? over.day : day) +
@@ -224,8 +222,8 @@ function renderBoard(plan, day, opts) {
       '<div class="thead"><div class="tn"><a href="' + planLink + '">' + esc(t.name) + '</a><span>' + (people ? 'hours ÷ ' + people : '') + '</span></div>' +
       '<div class="staff">' + chips + '</div></div>' +
       '<div class="lanes" style="' + grid + '">' + laneHead + '</div>' +
-      '<div class="tbody" style="height:' + height + 'px;background-size:100% ' + rowPx + 'px">' + body +
-      (list.length ? '' : '<span class="empty">Nothing planned</span>') + '</div>' +
+      '<div class="tbody" data-team="' + t.id + '" data-name="' + esc(t.name) + '" style="height:' + height + 'px;background-size:100% ' + rowPx + 'px">' + body +
+      (list.length ? '' : '<span class="empty">Click a time to plan</span>') + '</div>' +
       '<div class="tot" style="' + grid + '">' + totRow + '</div>' +
       '<div class="tfoot"><span class="lab">Labour hours <b>' + (anyLabour ? fmt(labour) : '–') + '</b></span>' + fl +
       '<a class="edit" href="' + planLink + '#crew">Staff and labour hours</a></div></section>';
@@ -274,13 +272,50 @@ function renderBoard(plan, day, opts) {
     '<div class="days" role="group" aria-label="Day">' + days + '</div>' +
     '<button class="print" onclick="window.print()">Print for the whiteboard</button></div>' +
     '<div class="ctl"><span class="lbl">Show</span>' + showCtl + '<span class="lbl" style="margin-left:12px">Rows</span>' + rowCtl +
-    '<span class="hint">Each bar ends with hours per person and its finish time. An orange foot means it doesn’t fit in the day. A red or amber Budget label means the week total is over or under the Production Board. A red Budget bar marked UNAPPROVED is over budget and waiting for Paul; blue means Paul approved it.</span></div>' +
+    '<span class="hint"><b>To plan: click a start time under a team, then pick the panel. The budget fills in from the Production Board.</b> Each bar ends with hours per person and its finish time. An orange foot means it doesn’t fit in the day. A red or amber Budget label means the week total is over or under the Production Board. A red Budget bar marked UNAPPROVED is over budget and waiting for Paul; blue means Paul approved it.</span></div>' +
     '<div class="boardwrap"><div class="board">' +
     '<div class="times"><div class="thead"></div><div class="lanes"><span style="text-align:right;padding-right:8px">Time</span></div>' +
     '<div class="tcol" style="height:' + height + 'px">' + times + '</div><div class="tot"><span style="text-align:right;padding-right:8px">Totals</span></div></div>' +
     cols + '</div></div>' +
-    '<p class="note">' + (hidden.length ? 'Not shown (nobody rostered, nothing planned): ' + esc(hidden.join(', ')) + '. ' : '') +
-    'Grey bands are smoko and the team meeting; bars pause across them.</p>';
+    '<p class="note">Grey bands are smoko and the team meeting; bars pause across them.</p>' +
+    // Quick plan: click a slot, type a job number or panel, pick it. The server sets the budget; it can't be typed.
+    '<div id="qp" class="qp" hidden role="dialog" aria-label="Plan a panel">' +
+    '<div class="qph"><b id="qpT"></b><button id="qpX" aria-label="Close">×</button></div>' +
+    '<input id="qpQ" autocomplete="off" placeholder="Job number or panel, e.g. 1171 or PA37" aria-label="Job number or panel">' +
+    '<label class="qpe">Est hrs (optional) <input id="qpE" type="number" step="0.01" min="0" inputmode="decimal"></label>' +
+    '<div id="qpM" class="qpm" role="status"></div><div id="qpL" class="qpl"></div></div>' +
+    '<script>(function(){var W=' + JSON.stringify(week) + ',D=' + day + ',SLOT=' + slot + ',ROW=' + rowPx + ',START=' + DAY_START + ',DATE=' + JSON.stringify(date) + ';' +
+    'var pop=document.getElementById("qp"),Q=document.getElementById("qpQ"),E=document.getElementById("qpE"),L=document.getElementById("qpL"),M=document.getElementById("qpM"),cur=null,mark=null,tm=null,res=[];' +
+    'var DN=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];' +
+    'function dl(iso){var d=new Date(iso);return DN[d.getUTCDay()]+" "+d.getUTCDate()+"/"+(d.getUTCMonth()+1);}' +
+    'function hm(m){var h=Math.floor(m/60),x=m%60;return (h<10?"0":"")+h+":"+(x<10?"0":"")+x;}' +
+    'function ck(m){var h=Math.floor(m/60),x=m%60,a=h%12===0?12:h%12;return a+":"+(x<10?"0":"")+x+(h<12?"am":"pm");}' +
+    'function es(t){return String(t==null?"":t).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/"/g,"&quot;");}' +
+    'function close(){pop.hidden=true;if(mark){mark.remove();mark=null;}cur=null;}' +
+    'function open(tb,m,ev){close();cur={team:Number(tb.dataset.team),m:m};' +
+    ' mark=document.createElement("div");mark.className="slotmark";mark.style.top=((m-START)/SLOT*ROW)+"px";mark.style.height=ROW+"px";tb.appendChild(mark);' +
+    ' document.getElementById("qpT").textContent=tb.dataset.name+" · "+ck(m);Q.value="";E.value="";M.textContent="";M.className="qpm";' +
+    ' pop.hidden=false;pop.style.left=Math.max(8,Math.min(ev.clientX+12,window.innerWidth-356))+"px";pop.style.top=Math.max(8,Math.min(ev.clientY-20,window.innerHeight-430))+"px";Q.focus();find();}' +
+    'function draw(){var h="";res.forEach(function(o,i){var done=o.left<=0.1,late=o.cast<=DATE;' +
+    ' h+="<button data-i=\""+i+"\""+(done?" disabled":"")+"><span class=r>"+es(o.ref)+"</span><span class=j>"+es(o.job)+"</span>"+' +
+    ' "<span class=\"c"+(late&&!done?" late":"")+"\">casts "+dl(o.cast)+(late&&!done?" (not before this day)":"")+"</span>"+' +
+    ' "<span class=h>"+(done?"planned":(o.planned>0?o.left+" of "+o.hrs+" hrs left":o.hrs+" hrs"))+"</span>"+' +
+    ' (o.where?"<span class=w>Planned: "+es(o.where)+"</span>":"")+"</button>";});' +
+    ' L.innerHTML=h||"<div class=none2>No panel on the Production Board matches.</div>";}' +
+    'function find(){clearTimeout(tm);tm=setTimeout(function(){if(!cur)return;var q=Q.value;fetch("/api/search?week="+W+"&team="+cur.team+"&q="+encodeURIComponent(q)).then(function(r){return r.json();}).then(function(j){' +
+    ' if(!cur||q!==Q.value)return;res=j.ok?j.result.results:[];draw();if(!j.ok){M.textContent=j.error;M.className="qpm bad";}});},150);}' +
+    'function add(o){if(!cur)return;M.textContent="Adding "+o.ref+"…";M.className="qpm";' +
+    ' fetch("/api/entries",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({week:W,day:D,team_id:cur.team,ref:o.ref,start:hm(cur.m),est:E.value})})' +
+    ' .then(function(r){return r.json();}).then(function(j){if(j.ok){sessionStorage.setItem("reoScroll",String(window.scrollY));location.reload();}else{M.textContent=j.error;M.className="qpm bad";}})' +
+    ' .catch(function(e){M.textContent=e.message;M.className="qpm bad";});}' +
+    'document.querySelectorAll(".tbody[data-team]").forEach(function(tb){tb.addEventListener("click",function(ev){if(ev.target.closest(".bar"))return;' +
+    ' var r=tb.getBoundingClientRect();var row=Math.floor((ev.clientY-r.top)/ROW);if(row<0)return;open(tb,START+row*SLOT,ev);});});' +
+    'Q.addEventListener("input",find);' +
+    'Q.addEventListener("keydown",function(ev){if(ev.key==="Enter"){var o=res.filter(function(x){return x.left>0.1;})[0];if(o)add(o);}});' +
+    'L.addEventListener("click",function(ev){var b=ev.target.closest("button[data-i]");if(b&&!b.disabled)add(res[Number(b.dataset.i)]);});' +
+    'document.getElementById("qpX").onclick=close;document.addEventListener("keydown",function(ev){if(ev.key==="Escape")close();});' +
+    'var sy=sessionStorage.getItem("reoScroll");if(sy){sessionStorage.removeItem("reoScroll");window.scrollTo(0,Number(sy));}' +
+    '})();</script>';
 
   const css = '<style>' + SWITCH_CSS +
     '.bbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:10px}.bbar h1{margin:0 8px 0 0;font-size:24px}' +
@@ -319,7 +354,19 @@ function renderBoard(plan, day, opts) {
     '.flag{display:block;background:#FFEDD5;color:#7C2D12;border-radius:6px;padding:3px 6px;font-size:10px;font-weight:600;line-height:13px}.flag.okf{background:#DCFCE7;color:#14532D}' +
     '.edit{font-size:11px;margin-top:2px}.none{padding:24px;color:#4B5563}' +
     '.note{font-size:12px;color:#4B5563;margin:10px 0 0}' +
-    '@media print{.top,.vsw,.ctl,.print,.bbar form,.days,.edit,.note{display:none}.main{padding:0}body{background:#fff}' +
+    '.tbody[data-team]{cursor:cell}.slotmark{position:absolute;left:0;right:0;background:rgba(37,60,90,.22);outline:2px solid #253C5A;z-index:2;pointer-events:none}' +
+    '.qp{position:fixed;z-index:20;width:340px;max-width:calc(100vw - 16px);background:#fff;border:1px solid #253C5A;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.25);padding:12px;display:flex;flex-direction:column;gap:8px}' +
+    '.qp[hidden]{display:none}.qph{display:flex;justify-content:space-between;align-items:center;font-size:15px}' +
+    '.qph button{border:none;background:none;font-size:22px;line-height:1;cursor:pointer;color:#374151;min-width:32px;min-height:32px}' +
+    '.qp input{font-family:inherit;font-size:15px;padding:9px 10px;border:1px solid #9CA3AF;border-radius:8px;box-sizing:border-box;width:100%}' +
+    '.qpe{font-size:12px;color:#374151;display:flex;align-items:center;gap:8px}.qpe input{width:90px;padding:6px 8px;font-size:14px}' +
+    '.qpm{font-size:12px;color:#374151;min-height:0}.qpm.bad{background:#FEE2E2;color:#7F1D1D;border-radius:8px;padding:8px}' +
+    '.qpl{max-height:250px;overflow-y:auto;display:flex;flex-direction:column;gap:4px}' +
+    '.qpl button{display:grid;grid-template-columns:auto 1fr auto;gap:2px 8px;align-items:baseline;text-align:left;font-family:inherit;border:1px solid #D1D5DB;background:#fff;border-radius:8px;padding:7px 9px;cursor:pointer;color:#1F2328}' +
+    '.qpl button:hover:not(:disabled),.qpl button:focus-visible{border-color:#253C5A;background:#EFF4FA}.qpl button:disabled{background:#F3F4F6;color:#6B7280;cursor:not-allowed}' +
+    '.qpl .r{font-weight:700;font-size:14px}.qpl .j{font-size:12px;color:#4B5563}.qpl .h{font-weight:700;font-size:13px;color:#1E3A8A}.qpl button:disabled .h{color:#6B7280}' +
+    '.qpl .c{grid-column:1 / -1;font-size:11px;color:#4B5563}.qpl .c.late{color:#B91C1C;font-weight:600}.qpl .w{grid-column:1 / -1;font-size:11px;color:#4B5563}.none2{font-size:13px;color:#4B5563;padding:6px}' +
+    '@media print{.top,.vsw,.ctl,.print,.bbar form,.days,.edit,.note,.qp,.slotmark,.team.idle{display:none}.main{padding:0}body{background:#fff}' +
     '.boardwrap{overflow:visible;border:none}.board{zoom:.62}@page{size:A3 landscape;margin:8mm}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}' +
     '</style>';
   return { body: body, css: css };

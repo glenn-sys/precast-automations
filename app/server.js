@@ -522,27 +522,57 @@ async function getPlan(week) {
   return { week: week, weeks: weeks, teams: teams, entries: entries, crew: crew, checks: check.checks, counts: check.counts, rules: RULES };
 }
 
+// One panel, one budget (Paul, 15 Dec): where a panel's budget has already been placed, counted across weeks so the
+// same panel can't be planned this week and again the next. Looks from 4 weeks before the cast date to 2 weeks after.
+const PLACED_BEFORE = 28;
+const PLACED_AFTER = 14;
+
+async function getPlacedRange(from, to) {
+  const pool = await getPool();
+  const r = await pool.request().input('f', sql.Date, new Date(from)).input('t', sql.Date, new Date(to))
+    .query('SELECT id, work_date, team_id, ref, budget_hours FROM reo_plan_entries WHERE ref IS NOT NULL AND work_date >= @f AND work_date <= @t ORDER BY work_date, id');
+  const by = {};
+  r.recordset.forEach(function (x) {
+    const k = deptOf(x.team_id) + '|' + refKey(x.ref);
+    if (!by[k]) by[k] = [];
+    by[k].push({ id: x.id, date: isoDate(x.work_date), team_id: x.team_id, hrs: Number(x.budget_hours) || 0 });
+  });
+  return by;
+}
+
+function placedFor(by, dept, key, cast) {
+  const from = addDays(cast, -PLACED_BEFORE);
+  const to = addDays(cast, PLACED_AFTER);
+  const list = (by[dept + '|' + key] || []).filter(function (x) { return x.date >= from && x.date <= to; });
+  let hrs = 0;
+  list.forEach(function (x) { hrs += x.hrs; });
+  return { list: list, hrs: r2(hrs) };
+}
+
+function placedText(list, teamNames) {
+  return list.map(function (x) { return castLabel(x.date) + ' ' + (teamNames[x.team_id] || '') + ' (' + r2(x.hrs) + ' hrs)'; }).join(', ');
+}
+
 // Production Board panels Emerson can pick for a week and team.
 async function searchBoard(week, teamId, q) {
   if (!isMonday(week)) throw new Error('Pick a week first.');
   const dept = deptOf(teamId);
   const board = await getBoard();
-  const entries = await getPlannerWeek(week);
-  const plannedByKey = {};
-  entries.forEach(function (e) {
-    if (e.dept !== dept || e.ref === '') return;
-    const k = refKey(e.ref);
-    plannedByKey[k] = r2((plannedByKey[k] || 0) + (Number(e.budget) || 0));
-  });
+  const placed = await getPlacedRange(addDays(week, -70), addDays(week, 70));
+  const teamNames = {};
+  (await getTeams()).forEach(function (t) { teamNames[t.id] = t.name; });
   const query = refKey(q);
   const nearStart = addDays(week, -7 * RULES.nearWeeks);
   const nearEnd = addDays(week, 6 + 7 * RULES.nearWeeks);
   function matches(it) {
     return hrsFor(it, dept) > 0 && (query === '' || it.key.indexOf(query) >= 0 || refKey(it.job).indexOf(query) >= 0);
   }
-  // Panels cast this week first, then the week either side
+  // Panels scheduled to cast from this week on, soonest first, then last week's
   let list = board.items.filter(function (it) { return it.cast >= nearStart && it.cast <= nearEnd && matches(it); });
-  list.sort(function (a, b) { return Math.abs(dayDiff(a.cast, addDays(week, 3))) - Math.abs(dayDiff(b.cast, addDays(week, 3))); });
+  list.sort(function (a, b) {
+    const pa = a.cast < week ? 1 : 0; const pb = b.cast < week ? 1 : 0;
+    return pa - pb || (a.cast < b.cast ? -1 : a.cast > b.cast ? 1 : 0);
+  });
   let outside = false;
   if (list.length === 0 && query !== '') {
     list = board.items.filter(matches);
@@ -552,13 +582,16 @@ async function searchBoard(week, teamId, q) {
   const seen = {};
   const out = [];
   list.forEach(function (it) {
-    if (seen[it.key] || out.length >= 40) return;
+    if (seen[it.key] || out.length >= 60) return;
     seen[it.key] = true;
     const b = boardBudget(board, it.key, dept, week);
     if (!b) return;
-    const planned = plannedByKey[it.key] || 0;
-    out.push({ ref: it.ref, job: b.job, cast: b.cast, kg: b.kg, hrs: b.hrs, planned: planned, left: r2(Math.max(0, b.hrs - planned)), outside: b.outside });
+    const pl = placedFor(placed, dept, it.key, b.cast);
+    out.push({ ref: it.ref, job: b.job, cast: b.cast, kg: b.kg, hrs: b.hrs, planned: pl.hrs, left: r2(Math.max(0, b.hrs - pl.hrs)),
+      where: placedText(pl.list, teamNames), outside: b.outside });
   });
+  // Still to plan first; already planned ones sink to the bottom
+  out.sort(function (a, b) { return (a.left > RULES.matchTolerance ? 0 : 1) - (b.left > RULES.matchTolerance ? 0 : 1); });
   return { dept: dept, outside: outside, results: out };
 }
 
@@ -751,15 +784,25 @@ async function addEntry(d, who) {
   if (!(day >= 0 && day <= 6)) throw new Error('Pick a day.');
   if (!(teamId >= 1 && teamId <= 9)) throw new Error('Pick a team.');
   const n = cleanNumbers(d);
-  if (n.budget === null) throw new Error('Budget hours are needed.');
   const ref = String(d.ref || '').trim();
   const dept = deptOf(teamId);
   let itemId = null;
   if (ref !== '') {
+    // The budget is never typed: it is what the Production Board has for this panel, less what's already placed.
     const b = boardBudget(await getBoard(), refKey(ref), dept, week);
     if (!b) throw new Error(ref + ' is not on the Production Board near this week, so it can\'t be planned.');
     itemId = b.itemId;
+    const pl = placedFor(await getPlacedRange(addDays(b.cast, -PLACED_BEFORE), addDays(b.cast, PLACED_AFTER)), dept, refKey(ref), b.cast);
+    const left = r2(b.hrs - pl.hrs);
+    if (left <= RULES.matchTolerance) {
+      const names = {};
+      (await getTeams()).forEach(function (t) { names[t.id] = t.name; });
+      throw new Error(ref + ' is already planned: ' + placedText(pl.list, names) + '. Its budget is ' + b.hrs + ' hrs and it is all used. Remove it there first to move it.');
+    }
+    n.budget = left;
+    if (n.kg === null && b.kg) n.kg = b.kg;
   }
+  if (n.budget === null) throw new Error('Budget hours are needed.');
   const pool = await getPool();
   const tx = new sql.Transaction(pool);
   await tx.begin();
@@ -798,6 +841,7 @@ async function updateEntry(id, d, who) {
   if (!before) throw new Error('That entry no longer exists.');
   const merged = {};
   ['start', 'budget', 'est', 'actual', 'rework', 'kg'].forEach(function (k) { merged[k] = d[k] === undefined ? before[k] : d[k]; });
+  if (before.ref) merged.budget = before.budget; // a panel's budget comes from the Production Board and can't be changed
   const n = cleanNumbers(merged);
   if (n.budget === null) throw new Error('Budget hours are needed.');
   const tx = new sql.Transaction(pool);

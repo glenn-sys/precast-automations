@@ -150,11 +150,11 @@
     if (!S.search) { box.innerHTML = '<div class="empty">Loading panels…</div>'; return; }
     var r = S.search;
     if (r.results.length === 0) {
-      box.innerHTML = '<div class="empty">' + (S.q ? 'No panel on the Production Board matches. It has to be on the board before it can be planned.' : 'No panels cast this week or the week either side.') + '</div>';
+      box.innerHTML = '<div class="empty">' + (S.q ? 'No panel on the Production Board matches. It has to be on the board before it can be planned.' : 'No panels scheduled to cast this week or the week either side.') + '</div>';
       return;
     }
     var html = '';
-    if (r.outside) html += '<div class="note n-amber" style="border-radius:0">Not cast near this week. Showing the nearest matches anywhere on the board.</div>';
+    if (r.outside) html += '<div class="note n-amber" style="border-radius:0">Not scheduled near this week. Showing the nearest matches anywhere on the board.</div>';
     r.results.forEach(function (o, i) {
       var on = S.sel && S.sel.ref === o.ref;
       var chip = '';
@@ -166,7 +166,7 @@
       }
       html += '<button class="opt' + (on ? ' on' : '') + '" data-opt="' + i + '">' +
         '<span class="r">' + esc(o.ref) + '</span><span class="g">' + esc(o.job) + '</span>' +
-        '<span class="g">Cast ' + castLabel(o.cast) + '</span>' +
+        '<span class="g">Scheduled ' + castLabel(o.cast) + '</span>' +
         '<span class="g">' + (o.kg ? o.kg + ' kg' : '') + '</span>' +
         '<span class="h">' + o.hrs + ' hrs</span>' + chip + '</button>';
     });
@@ -179,7 +179,7 @@
     }
     return '<div class="fields">' +
       f('start', 'Start', 'time', v.start) +
-      f('budget', 'Budget hrs', 'number', v.budget, ' step="0.01" min="0" inputmode="decimal"') +
+      f('budget', 'Budget hrs' + (v.locked ? ' (from the board)' : ''), 'number', v.budget, ' step="0.01" min="0" inputmode="decimal"' + (v.locked ? ' readonly style="background:#F3F4F6;color:#4B5563"' : '')) +
       f('est', 'Est hrs', 'number', v.est, ' step="0.01" min="0" inputmode="decimal"') +
       f('actual', 'Actual hrs', 'number', v.actual, ' step="0.01" min="0" inputmode="decimal"') +
       f('rework', 'Rework hrs', 'number', v.rework, ' step="0.01" min="0" inputmode="decimal"') +
@@ -240,19 +240,19 @@
     var planned = 0;
     others.forEach(function (e) { planned += Number(e.budget) || 0; });
     planned = r2(planned);
-    var prefill = r2(Math.max(0, sel.hrs - planned));
+    var prefill = sel.left !== undefined ? sel.left : r2(Math.max(0, sel.hrs - planned));
     var where = others.map(function (e) { return dayLabel(e.day) + ' ' + teamName(e.team_id) + ' (' + e.budget + ')'; }).join(', ');
     box.innerHTML = '<div class="sel">' +
       '<div style="display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start">' +
       '  <div style="flex:1 1 220px"><div style="font-size:12px;color:#4B5563">Selected</div>' +
       '  <div style="font-size:18px;font-weight:600">' + esc(sel.ref) + ' <span style="font-weight:500;color:#4B5563">· job ' + esc(sel.job) + '</span></div>' +
-      '  <div style="font-size:13px;color:#4B5563">Cast ' + castLabel(sel.cast) + (sel.kg ? ' · ' + sel.kg + ' kg reo' : '') + '</div></div>' +
+      '  <div style="font-size:13px;color:#4B5563">Scheduled to cast ' + castLabel(sel.cast) + (sel.kg ? ' · ' + sel.kg + ' kg reo' : '') + '</div></div>' +
       '  <div><div style="font-size:12px;color:#4B5563">Production Board budget (' + dept + ')</div>' +
       '  <div style="font-size:22px;font-weight:700;color:#253C5A">' + sel.hrs + ' hrs</div></div>' +
       '</div>' +
-      (others.length ? '<div class="note n-grey">Already planned this week: ' + esc(where) + '. Budget below is what\'s left.</div>' : '') +
+      (sel.where || others.length ? '<div class="note n-grey">Already planned: ' + esc(sel.where || where) + '. Budget below is what\'s left.</div>' : '') +
       (sel.outside ? '<div class="note n-amber">Cast date is outside this week ±1. Check it\'s the right panel.</div>' : '') +
-      fieldsHtml('n_', { budget: prefill }) +
+      fieldsHtml('n_', { budget: prefill, locked: true }) +
       '<div id="liveNote">' + liveNote(planned, prefill, sel.hrs) + '</div>' +
       reasonHtml('n_', isOver(planned, prefill, sel.hrs)) +
       '<div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" id="addBtn">Add to ' + esc(target) + '</button><button class="btn2" id="cancelSel">Cancel</button></div>' +
@@ -305,7 +305,7 @@
           else if (ck.status === 'approved') extra = ' Paul approved up to ' + ck.request.planned + ' hrs.';
           html += '<div class="note ' + cls + '">This Ref this week: ' + ck.planned + ' hrs planned, ' + ck.board + ' hrs on the Production Board.' + extra + '</div>';
         }
-        html += fieldsHtml('e_', e);
+        html += fieldsHtml('e_', Object.assign({}, e, { locked: !!e.ref }));
         if (unappr) html += reasonHtml('e_', true);
         if (S.confirmDel === e.id) {
           html += '<div class="note n-red" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">Remove this entry? <button class="btn3" data-del-yes="' + e.id + '">Yes, remove</button><button class="btn2" data-del-no="1">No</button></div>';
