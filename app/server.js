@@ -13,8 +13,8 @@
 //   GET    /api/trends?weeks=N                 trends (0 = all weeks)
 //   GET    /api/search?week=&team=&q=          Production Board panels to pick from
 //   GET    /api/budget?week=&day=&dept=&show=  budget view (same data as /budget; /budget/export gives the Excel file)
-//   POST   /api/entries                        add an entry
-//   PUT    /api/entries/:id                    change an entry
+//   POST   /api/entries                        add an entry. With a Ref, the budget is set from the Production Board; hours = a lower share
+//   PUT    /api/entries/:id                    change an entry. hours = a panel's share: down, or up to what's left
 //   DELETE /api/entries/:id                    remove an entry
 //   PUT    /api/crew                           set the staff (and their labour hours) for one team on one day
 //   POST   /api/board/upload                   refresh the Production Board from an uploaded .xlsx (body = the file)
@@ -119,6 +119,10 @@ function num(v) {
   if (v === undefined || v === null || String(v).trim() === '') return null;
   const n = Number(v);
   return isNaN(n) ? null : n;
+}
+
+function isBlank(v) {
+  return v === undefined || v === null || String(v).trim() === '';
 }
 
 function deptOf(teamId) {
@@ -530,27 +534,66 @@ const PLACED_AFTER = 14;
 async function getPlacedRange(from, to) {
   const pool = await getPool();
   const r = await pool.request().input('f', sql.Date, new Date(from)).input('t', sql.Date, new Date(to))
-    .query('SELECT id, work_date, team_id, ref, budget_hours FROM reo_plan_entries WHERE ref IS NOT NULL AND work_date >= @f AND work_date <= @t ORDER BY work_date, id');
+    .query('SELECT id, work_date, team_id, ref, budget_hours, reo_kg FROM reo_plan_entries WHERE ref IS NOT NULL AND work_date >= @f AND work_date <= @t ORDER BY work_date, id');
   const by = {};
   r.recordset.forEach(function (x) {
     const k = deptOf(x.team_id) + '|' + refKey(x.ref);
     if (!by[k]) by[k] = [];
-    by[k].push({ id: x.id, date: isoDate(x.work_date), team_id: x.team_id, hrs: Number(x.budget_hours) || 0 });
+    by[k].push({ id: x.id, date: isoDate(x.work_date), team_id: x.team_id, hrs: Number(x.budget_hours) || 0, kg: Number(x.reo_kg) || 0 });
   });
   return by;
 }
 
-function placedFor(by, dept, key, cast) {
+// exceptId leaves one entry out (the one being changed).
+function placedFor(by, dept, key, cast, exceptId) {
   const from = addDays(cast, -PLACED_BEFORE);
   const to = addDays(cast, PLACED_AFTER);
-  const list = (by[dept + '|' + key] || []).filter(function (x) { return x.date >= from && x.date <= to; });
+  const list = (by[dept + '|' + key] || []).filter(function (x) { return x.date >= from && x.date <= to && x.id !== exceptId; });
   let hrs = 0;
-  list.forEach(function (x) { hrs += x.hrs; });
-  return { list: list, hrs: r2(hrs) };
+  let kg = 0;
+  list.forEach(function (x) { hrs += x.hrs; kg += x.kg; });
+  return { list: list, hrs: r2(hrs), kg: r2(kg) };
 }
 
 function placedText(list, teamNames) {
-  return list.map(function (x) { return castLabel(x.date) + ' ' + (teamNames[x.team_id] || '') + ' (' + r2(x.hrs) + ' hrs)'; }).join(', ');
+  const withHrs = list.filter(function (x) { return x.hrs > 0; }); // leaves out Est-only lines from the workbook
+  return (withHrs.length ? withHrs : list).map(function (x) {
+    return castLabel(x.date) + ' ' + (teamNames[x.team_id] || '') + ' (' + r2(x.hrs) + ' hrs)';
+  }).join(', ');
+}
+
+async function getTeamNames() {
+  const names = {};
+  (await getTeams()).forEach(function (t) { names[t.id] = t.name; });
+  return names;
+}
+
+// Nothing left to plan? A panel with no hours on the Production Board can still go in once, with a budget of 0.
+function allPlaced(boardHrs, pl) {
+  return boardHrs > 0 ? r2(boardHrs - pl.hrs) <= RULES.matchTolerance : pl.list.length > 0;
+}
+
+// One cage, one budget: the hours asked for can be lower than what's left (to share it), never higher.
+function panelHours(asked, left, ref) {
+  const n = Number(asked);
+  if (isNaN(n) || r2(n) <= 0) throw new Error('Hours must be a number above 0. To take ' + ref + ' off, remove it.');
+  if (r2(n) > left) throw new Error(ref + ' only has ' + Math.max(0, left) + ' hrs left on its Production Board budget, so it can\'t have ' + r2(n) + '.');
+  return r2(n);
+}
+
+// KG is shared the same way as the hours, so a shared cage isn't counted twice. The last share takes what's left.
+function panelKg(b, pl, hrs) {
+  if (!b.kg) return null;
+  if (!(b.hrs > 0) || r2(b.hrs - pl.hrs - hrs) <= RULES.matchTolerance) return r2(Math.max(0, b.kg - pl.kg));
+  return r2(b.kg * hrs / b.hrs);
+}
+
+// Planning changes run one after another, so two clicks at once can't both take the same hours.
+let planQueue = Promise.resolve();
+function oneAtATime(fn) {
+  const run = planQueue.then(fn);
+  planQueue = run.catch(function () { /* the caller gets the error; the next change still runs */ });
+  return run;
 }
 
 // Production Board panels Emerson can pick for a week and team.
@@ -558,14 +601,14 @@ async function searchBoard(week, teamId, q) {
   if (!isMonday(week)) throw new Error('Pick a week first.');
   const dept = deptOf(teamId);
   const board = await getBoard();
-  const placed = await getPlacedRange(addDays(week, -70), addDays(week, 70));
-  const teamNames = {};
-  (await getTeams()).forEach(function (t) { teamNames[t.id] = t.name; });
+  const placed = await getPlacedRange(addDays(week, -7 * RULES.lookBackWeeks - PLACED_BEFORE), addDays(week, 6 + 7 * RULES.lookAheadWeeks + PLACED_AFTER));
+  const teamNames = await getTeamNames();
   const query = refKey(q);
   const nearStart = addDays(week, -7 * RULES.nearWeeks);
   const nearEnd = addDays(week, 6 + 7 * RULES.nearWeeks);
   function matches(it) {
-    return hrsFor(it, dept) > 0 && (query === '' || it.key.indexOf(query) >= 0 || refKey(it.job).indexOf(query) >= 0);
+    // Panels with no hours on the board only show when they're searched for
+    return query === '' ? hrsFor(it, dept) > 0 : (it.key.indexOf(query) >= 0 || refKey(it.job).indexOf(query) >= 0);
   }
   // Panels scheduled to cast from this week on, soonest first, then last week's
   let list = board.items.filter(function (it) { return it.cast >= nearStart && it.cast <= nearEnd && matches(it); });
@@ -588,10 +631,11 @@ async function searchBoard(week, teamId, q) {
     if (!b) return;
     const pl = placedFor(placed, dept, it.key, b.cast);
     out.push({ ref: it.ref, job: b.job, cast: b.cast, kg: b.kg, hrs: b.hrs, planned: pl.hrs, left: r2(Math.max(0, b.hrs - pl.hrs)),
-      where: placedText(pl.list, teamNames), outside: b.outside });
+      full: allPlaced(b.hrs, pl), where: placedText(pl.list, teamNames), outside: b.outside });
   });
-  // Still to plan first; already planned ones sink to the bottom
-  out.sort(function (a, b) { return (a.left > RULES.matchTolerance ? 0 : 1) - (b.left > RULES.matchTolerance ? 0 : 1); });
+  // Still to plan first, then ones with no hours on the board; already planned ones sink to the bottom
+  const rank = function (o) { return o.full ? 2 : (o.hrs > 0 ? 0 : 1); };
+  out.sort(function (a, b) { return rank(a) - rank(b); });
   return { dept: dept, outside: outside, results: out };
 }
 
@@ -789,18 +833,25 @@ async function addEntry(d, who) {
   let itemId = null;
   if (ref !== '') {
     // The budget is never typed: it is what the Production Board has for this panel, less what's already placed.
-    const b = boardBudget(await getBoard(), refKey(ref), dept, week);
+    // d.hours can be lower, to share the cage with another team or day. Any budget sent is ignored.
+    const key = refKey(ref);
+    const b = boardBudget(await getBoard(), key, dept, week);
     if (!b) throw new Error(ref + ' is not on the Production Board near this week, so it can\'t be planned.');
     itemId = b.itemId;
-    const pl = placedFor(await getPlacedRange(addDays(b.cast, -PLACED_BEFORE), addDays(b.cast, PLACED_AFTER)), dept, refKey(ref), b.cast);
+    const date = addDays(week, day);
+    const from = addDays(b.cast, -PLACED_BEFORE);
+    const to = addDays(b.cast, PLACED_AFTER);
+    // Outside these dates it wouldn't be counted, so it could be planned twice
+    if (date < from) throw new Error(ref + ' is scheduled to cast ' + castLabel(b.cast) + '. It can be planned from ' + castLabel(from) + '.');
+    if (date > to) throw new Error(ref + ' was scheduled to cast ' + castLabel(b.cast) + ', more than 2 weeks before this day. Check it\'s the right panel.');
+    const pl = placedFor(await getPlacedRange(from, to), dept, key, b.cast);
     const left = r2(b.hrs - pl.hrs);
-    if (left <= RULES.matchTolerance) {
-      const names = {};
-      (await getTeams()).forEach(function (t) { names[t.id] = t.name; });
-      throw new Error(ref + ' is already planned: ' + placedText(pl.list, names) + '. Its budget is ' + b.hrs + ' hrs and it is all used. Remove it there first to move it.');
+    if (allPlaced(b.hrs, pl)) {
+      throw new Error(ref + ' is already planned: ' + placedText(pl.list, await getTeamNames()) + '. Its budget is ' + b.hrs + ' hrs' +
+        (b.hrs > 0 ? ' and it is all used' : '') + '. Remove it there first to move it.');
     }
-    n.budget = left;
-    if (n.kg === null && b.kg) n.kg = b.kg;
+    n.budget = isBlank(d.hours) ? Math.max(0, left) : panelHours(d.hours, left, ref);
+    if (n.kg === null) n.kg = panelKg(b, pl, n.budget);
   }
   if (n.budget === null) throw new Error('Budget hours are needed.');
   const pool = await getPool();
@@ -835,15 +886,36 @@ async function addEntry(d, who) {
   }
 }
 
+// Sharing a cage: a panel's hours can go down, or up only as far as what's left on its budget.
+async function shareHours(before, d, n) {
+  const week = addDays(before.work_date, -before.day);
+  const key = refKey(before.ref);
+  const b = boardBudget(await getBoard(), key, before.dept, week);
+  const was = before.budget || 0;
+  let pl = null;
+  let left = 0;
+  if (b) {
+    pl = placedFor(await getPlacedRange(addDays(b.cast, -PLACED_BEFORE), addDays(b.cast, PLACED_AFTER)), before.dept, key, b.cast, before.id);
+    left = r2(b.hrs - pl.hrs);
+  }
+  // Going down is always allowed, even if it's still over (a line from the workbook, or the board's hours were cut)
+  n.budget = panelHours(d.hours, Math.max(left, was), before.ref);
+  // Move the KG with the hours, unless someone typed their own
+  if (!b || n.budget === before.budget || before.kg === null || n.kg !== before.kg) return;
+  const auto = panelKg(b, pl, was);
+  if (auto !== null && Math.abs(auto - before.kg) <= 0.05) n.kg = panelKg(b, pl, n.budget);
+}
+
 async function updateEntry(id, d, who) {
   const pool = await getPool();
   const before = await getEntry(pool, id);
   if (!before) throw new Error('That entry no longer exists.');
   const merged = {};
   ['start', 'budget', 'est', 'actual', 'rework', 'kg'].forEach(function (k) { merged[k] = d[k] === undefined ? before[k] : d[k]; });
-  if (before.ref) merged.budget = before.budget; // a panel's budget comes from the Production Board and can't be changed
+  if (before.ref) merged.budget = before.budget; // a panel's budget comes from the Production Board and can't be typed
   const n = cleanNumbers(merged);
-  if (n.budget === null) throw new Error('Budget hours are needed.');
+  if (before.ref && !isBlank(d.hours)) await shareHours(before, d, n);
+  if (!before.ref && n.budget === null) throw new Error('Budget hours are needed.');
   const tx = new sql.Transaction(pool);
   await tx.begin();
   try {
@@ -1871,17 +1943,17 @@ const server = http.createServer(async function (req, res) {
     }
     if (url === '/api/entries' && req.method === 'POST') {
       const d = JSON.parse(await readBody(req, 100000));
-      sendJson(res, 200, { ok: true, result: await addEntry(d, who) });
+      sendJson(res, 200, { ok: true, result: await oneAtATime(function () { return addEntry(d, who); }) });
       return;
     }
     const m = url.match(/^\/api\/entries\/(\d+)$/);
     if (m && req.method === 'PUT') {
       const d = JSON.parse(await readBody(req, 100000));
-      sendJson(res, 200, { ok: true, result: await updateEntry(Number(m[1]), d, who) });
+      sendJson(res, 200, { ok: true, result: await oneAtATime(function () { return updateEntry(Number(m[1]), d, who); }) });
       return;
     }
     if (m && req.method === 'DELETE') {
-      sendJson(res, 200, { ok: true, result: await deleteEntry(Number(m[1]), who) });
+      sendJson(res, 200, { ok: true, result: await oneAtATime(function () { return deleteEntry(Number(m[1]), who); }) });
       return;
     }
     if (url === '/api/trends' && req.method === 'GET') {

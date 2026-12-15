@@ -1,0 +1,92 @@
+// Stand-in database for testing: fakes the `mssql` module in memory, so the app runs without touching Azure.
+// Nothing here is deployed (only app/ is). All panels and names are made up.
+// It understands the queries the planning screens use. An unknown query throws, so a gap in the stand-in can't hide.
+const Module = require('module');
+
+const TEAMS = [1, 2, 3, 4, 5, 6, 7, 8].map(function (n) { return { id: n, name: 'Team ' + n, dept: 'FIX' }; }).concat([{ id: 9, name: 'C&B', dept: 'C&B' }]);
+const db = { items: [], entries: [], audit: [], requests: [], crew: [], nextEntry: 1, nextReq: 1 };
+
+function reset(items) {
+  db.items = items.map(function (x, i) {
+    return { id: i + 1, cast_date: new Date(x.cast), bed_row: i + 1, job_number: x.job || 'J1', ref: x.ref, fix_hrs: x.fix || 0, cb_hrs: x.cb || 0,
+      reo_kg: x.kg === undefined ? null : x.kg, removed: 0 };
+  });
+  db.entries = []; db.audit = []; db.requests = []; db.crew = []; db.nextEntry = 1; db.nextReq = 1;
+}
+// Puts an entry straight in, the way a workbook import does.
+function seedEntry(e) {
+  const row = Object.assign({ id: db.nextEntry++, start_time: null, budget_hours: null, est_hours: null, actual_hours: null, rework_hours: null,
+    reo_kg: null, source: 'history', created_by: 'import' }, e, { week_monday: new Date(e.week_monday), work_date: new Date(e.work_date) });
+  db.entries.push(row);
+  return row.id;
+}
+
+const t = function (d) { return new Date(d).getTime(); };
+const out = function (rows) { const c = rows.map(function (r) { return Object.assign({}, r); }); return { recordset: c, recordsets: [c], rowsAffected: [c.length] }; };
+
+function run(q, p) {
+  const has = function (s) { return q.indexOf(s) >= 0; };
+  if (has('OBJECT_ID(') && has('sys.columns')) return out([{ is_nullable: true }]);
+  if (has('OBJECT_ID(') || has('COL_LENGTH(')) return out([{ id: 1, len: 1 }]);
+  if (has('FROM production_items WHERE removed = 0 ORDER BY')) return out(db.items.filter(function (x) { return !x.removed; }).sort(function (a, b) { return t(a.cast_date) - t(b.cast_date) || a.bed_row - b.bed_row; }));
+  if (has('FROM reo_teams ORDER BY id')) return out(TEAMS);
+  if (has('SELECT DISTINCT week_monday')) {
+    const w = {}; db.entries.forEach(function (e) { w[t(e.week_monday)] = 1; });
+    return out(Object.keys(w).map(Number).sort().map(function (x) { return { week_monday: new Date(x) }; }));
+  }
+  if (has('INSERT INTO reo_plan_entries (week_monday, work_date, team_id, ref, budget_hours, production_item_id')) {
+    const row = { id: db.nextEntry++, week_monday: p.w, work_date: p.d, team_id: p.t, ref: p.ref, budget_hours: p.b, production_item_id: p.item, source: 'screen',
+      created_by: p.who, start_time: p.start, est_hours: p.est, actual_hours: p.act, rework_hours: p.rw, reo_kg: p.kg };
+    db.entries.push(row);
+    return out([{ id: row.id }]);
+  }
+  if (has('UPDATE reo_plan_entries SET')) {
+    db.entries.filter(function (e) { return e.id === p.id; }).forEach(function (e) {
+      Object.assign(e, { budget_hours: p.b, start_time: p.start, est_hours: p.est, actual_hours: p.act, rework_hours: p.rw, reo_kg: p.kg });
+    });
+    return out([]);
+  }
+  if (has('DELETE FROM reo_plan_entries')) { db.entries = db.entries.filter(function (e) { return e.id !== p.id; }); return out([]); }
+  if (has('FROM reo_plan_entries WHERE ref IS NOT NULL')) {
+    return out(db.entries.filter(function (e) { return e.ref !== null && t(e.work_date) >= t(p.f) && t(e.work_date) <= t(p.t); })
+      .sort(function (a, b) { return t(a.work_date) - t(b.work_date) || a.id - b.id; }));
+  }
+  if (has('FROM reo_plan_entries WHERE week_monday = @w')) {
+    return out(db.entries.filter(function (e) { return t(e.week_monday) === t(p.w); })
+      .sort(function (a, b) { return t(a.work_date) - t(b.work_date) || a.team_id - b.team_id || (a.start_time || 0) - (b.start_time || 0) || a.id - b.id; }));
+  }
+  if (has('FROM reo_plan_entries WHERE id = @id')) return out(db.entries.filter(function (e) { return e.id === p.id; }));
+  if (has('INSERT INTO audit_log')) { db.audit.push({ who: p.who, id: p.id, before: p.before, after: p.after, q: q }); return out([]); }
+  if (has('FROM budget_requests WHERE week_monday = @w')) return out(db.requests.filter(function (r) { return t(r.week_monday) === t(p.w); }));
+  if (has("UPDATE budget_requests SET status = 'withdrawn'")) { db.requests.forEach(function (r) { if (r.id === p.id) r.status = 'withdrawn'; }); return out([]); }
+  if (has('UPDATE budget_requests SET planned_hours')) { db.requests.forEach(function (r) { if (r.id === p.id) { r.planned_hours = p.p; r.board_hours = p.b; } }); return out([]); }
+  if (has('INSERT INTO budget_requests')) {
+    const r = { id: db.nextReq++, week_monday: p.w, dept: p.dept, ref: p.ref, ref_key: p.key, board_hours: p.b, planned_hours: p.p, reason: p.why, status: 'pending', requested_by: p.who };
+    db.requests.push(r);
+    return out([{ id: r.id }]);
+  }
+  if (has('FROM reo_crew_members')) return out(db.crew.filter(function (c) { return t(c.work_date) >= t(p.a) && t(c.work_date) <= t(p.b); }));
+  throw new Error('Stand-in database does not know this query: ' + q.slice(0, 120));
+}
+
+function Request() { this.p = {}; }
+Request.prototype.input = function (n, type, v) { this.p[n] = arguments.length > 2 ? v : type; return this; };
+// A short wait, like a real database, so two clicks at once really do overlap.
+Request.prototype.query = function (q) {
+  const p = this.p;
+  return new Promise(function (ok, bad) { setTimeout(function () { try { ok(run(q, p)); } catch (e) { bad(e); } }, 2); });
+};
+Request.prototype.batch = Request.prototype.query;
+function Transaction() { }
+Transaction.prototype.begin = Transaction.prototype.commit = Transaction.prototype.rollback = function () { return Promise.resolve(); };
+const type = function () { return {}; };
+const fake = {
+  connect: function () { return Promise.resolve({ request: function () { return new Request(); } }); },
+  Request: Request, Transaction: Transaction, MAX: 'max',
+  Date: type, Int: type, NVarChar: type, Decimal: type, Time: type, DateTime2: type, Bit: type
+};
+
+const load = Module._load;
+Module._load = function (name) { return name === 'mssql' ? fake : load.apply(this, arguments); };
+
+module.exports = { db: db, reset: reset, seedEntry: seedEntry };

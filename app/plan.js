@@ -158,6 +158,8 @@
     r.results.forEach(function (o, i) {
       var on = S.sel && S.sel.ref === o.ref;
       var chip = '';
+      if (o.full && !(o.planned > 0)) chip = '<span class="chip c-grey">Planned</span>';
+      else if (!o.hrs) chip = '<span class="chip c-grey">No budget on the board</span>';
       if (o.planned > 0) {
         var tol = S.plan.rules.matchTolerance;
         if (o.planned > o.hrs + tol) chip = '<span class="chip c-over">Over: ' + o.planned + ' planned</span>';
