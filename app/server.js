@@ -1,6 +1,7 @@
 // Reo Planner app (Precast HQ). First live piece of the connected system.
 // Pages:
-//   /          Plan screen (Emerson): pick day, team and panel; budget comes from the Production Board
+//   /          goes to the Board
+//   /plan      Plan form: the older way to add and edit entries (the Board links here to edit, as /?week=&day=&team=&entry=)
 //   /board     Board: one day on a 15-minute timeline (teams across, Budget/Est/Actual/Rework lanes, flags)
 //   /trends    Trends (Paul): budget vs actual by week, kg per hour, how each job ran, Actuals filled in, rework
 //   /week      Week view: whole week, all teams side by side, flags shown
@@ -1274,6 +1275,8 @@ const BASE_CSS =
   '.top nav a{color:#1F2328;text-decoration:none;font-size:14px;font-weight:300;padding:4px 0;border-bottom:1px solid transparent;letter-spacing:.02em}' +
   '.top nav a:hover{border-bottom-color:#C6C7C9}' +
   '.top nav a.on{border-bottom-color:#1F2328;font-weight:400}' +
+  '.more{position:relative}.more summary{list-style:none;cursor:pointer;font-size:14px;font-weight:300;padding:4px 0;border-bottom:1px solid transparent}.more summary::-webkit-details-marker{display:none}.more summary::after{content:" ▾";font-size:11px}.more summary.on{border-bottom-color:#1F2328;font-weight:400}' +
+  '.more div{position:absolute;right:0;top:34px;z-index:30;background:#fff;border:1px solid #E3E4E6;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.12);padding:6px;display:flex;flex-direction:column;min-width:150px}.more div a{padding:8px 10px!important;border:none!important;border-radius:6px}.more div a:hover{background:#F0F1F2}' +
   '.top nav a.cta{background:#253C5A;color:#fff;border-radius:999px;padding:9px 20px;font-weight:500;font-size:12px;text-transform:uppercase;letter-spacing:.04em;border:none}' +
   '.top nav a.cta.on,.top nav a.cta:hover{background:#1A2C44}' +
   '.main{padding:24px 28px 40px}' +
@@ -1294,15 +1297,15 @@ const WHO_SCRIPT =
   '})();</script>';
 
 function page(title, active, body, extraHead) {
-  const links = [['/board', 'Board'], ['/trends', 'Trends'], ['/week', 'Week view'], ['/budget', 'Budget view'], ['/approve', 'Approvals'], ['/status', 'Status'], ['/load', 'Load data'], ['/', 'Plan']].filter(function (l) { return APPROVALS_ON || l[0] !== '/approve'; });
-  let nav = '';
-  links.forEach(function (l) {
-    const cls = (l[0] === '/' ? 'cta' : '') + (l[0] === active ? ' on' : '');
-    nav += '<a href="' + l[0] + '"' + (cls.trim() ? ' class="' + cls.trim() + '"' : '') + (l[0] === active ? ' aria-current="page"' : '') + '>' + l[1] + '</a>';
-  });
+  // The Board is the main page; everything else sits under More
+  const links = [['/week', 'Week view'], ['/budget', 'Budget view'], ['/trends', 'Trends'], ['/approve', 'Approvals'], ['/plan', 'Plan form'], ['/status', 'Status'], ['/load', 'Load data']]
+    .filter(function (l) { return APPROVALS_ON || l[0] !== '/approve'; });
+  const item = function (l) { return '<a href="' + l[0] + '"' + (l[0] === active ? ' class="on" aria-current="page"' : '') + '>' + l[1] + '</a>'; };
+  const here = links.filter(function (l) { return l[0] === active; })[0];
+  const nav = item(['/board', 'Board']) + '<details class="more"><summary' + (here ? ' class="on"' : '') + '>' + (here ? here[1] : 'More') + '</summary><div>' + links.map(item).join('') + '</div></details>';
   return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<title>' + esc(title) + ' · Reo Planner · Precast HQ</title>' + FONT_LINK + '<style>' + BASE_CSS + '</style>' + (extraHead || '') + '</head><body>' +
-    '<header class="top"><a href="/" aria-label="Reo Planner home"><img class="logo" src="/logo.png" alt="Precast HQ"></a>' +
+    '<header class="top"><a href="/board" aria-label="Reo Planner home"><img class="logo" src="/logo.png" alt="Precast HQ"></a>' +
     '<div class="app">Reo Planner<span>' + (IS_TEST_DB ? 'Test database' : 'Precast HQ') + '</span></div>' +
     '<label class="whobox">Your name <input id="whoName" autocomplete="name" placeholder="e.g. Emerson" maxlength="60"></label>' +
     '<nav aria-label="Pages">' + nav + '</nav></header>' + WHO_SCRIPT +
@@ -1728,7 +1731,7 @@ async function boardPage(query) {
       if (first !== undefined && first <= 5) day = first;
     }
   }
-  const out = boardView.renderBoard(plan, day, { show: query.get('show') || '', rows: query.get('rows') || '' });
+  const out = boardView.renderBoard(plan, day);
   return page('Board', '/board', out.body, out.css);
 }
 
@@ -1801,7 +1804,7 @@ function planPage() {
     '    <div id="counts" style="display:flex;flex-wrap:wrap;gap:6px;margin:10px 0"></div><div id="flags"></div></div>' +
     '</aside></div><div class="toast" id="toast" role="status" aria-live="polite"></div>' +
     '<script src="/plan.js"></script>';
-  return page('Plan', '/', body, css);
+  return page('Plan', '/plan', body, css);
 }
 
 // Approvals: everyone can see what's waiting; Approve and Decline show only once Paul has entered his PIN on this device.
@@ -2056,7 +2059,8 @@ const server = http.createServer(async function (req, res) {
     }
     // Pages
     let html;
-    if (url === '/') html = planPage();
+    if (url === '/' && !req.url.split('?')[1]) { res.writeHead(302, { Location: '/board' }); res.end(); return; } // the Board is the front page
+    if (url === '/' || url === '/plan') html = planPage();
     else if (url === '/week' || url === '/planner') html = await weekPage(query);
     else if (url === '/budget') html = await budgetPage(query);
     else if (url === '/board') html = await boardPage(query);

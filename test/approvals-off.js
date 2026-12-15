@@ -8,7 +8,7 @@ app.server.listen(0, async function () {
   const base = 'http://127.0.0.1:' + app.server.address().port;
   standIn.reset([{ ref: 'TOVER', cast: '2026-12-18', fix: 5 }]);
   standIn.seedEntry({ week_monday: '2026-12-14', work_date: '2026-12-14', team_id: 1, ref: 'TOVER', budget_hours: 12 });
-  for (const u of ['/board?week=2026-12-14&day=0', '/week?week=2026-12-14', '/budget?week=2026-12-14', '/']) {
+  for (const u of ['/board?week=2026-12-14&day=0', '/week?week=2026-12-14', '/budget?week=2026-12-14', '/plan']) {
     const h = await (await fetch(base + u)).text();
     const text = h.replace(/<style>[\s\S]*?<\/style>|<script>[\s\S]*?<\/script>/g, '');
     ok(u + ' says nothing about approvals', !/approv|declined/i.test(text));
