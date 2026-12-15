@@ -11,10 +11,10 @@ const BREAKS = [
   { from: 17 * 60, to: 17 * 60 + 45, label: 'Team meeting' }
 ];
 const LANES = [
-  { k: 'b', field: 'budget', name: 'Budget', fill: '#BFDBFE', edge: '#1D4ED8', ink: '#1E3A8A' },
-  { k: 'e', field: 'est', name: 'Est', fill: '#FDE68A', edge: '#B45309', ink: '#78350F' },
-  { k: 'a', field: 'actual', name: 'Actual', fill: '#86EFAC', edge: '#15803D', ink: '#14532D' },
-  { k: 'r', field: 'rework', name: 'Rework', fill: '#FCA5A5', edge: '#B91C1C', ink: '#7F1D1D' }
+  { k: 'b', field: 'budget', name: 'Budget', fill: '#BFDBFE', dark: '#8FBDF7', edge: '#1D4ED8', ink: '#1E3A8A' },
+  { k: 'e', field: 'est', name: 'Est', fill: '#FDE68A', dark: '#FBCB45', edge: '#B45309', ink: '#78350F' },
+  { k: 'a', field: 'actual', name: 'Actual', fill: '#86EFAC', dark: '#4FD685', edge: '#15803D', ink: '#14532D' },
+  { k: 'r', field: 'rework', name: 'Rework', fill: '#FCA5A5', dark: '#F98080', edge: '#B91C1C', ink: '#7F1D1D' }
 ];
 const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const LONG_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -25,6 +25,7 @@ function esc(s) {
 }
 function r2(n) { return Math.round(Number(n) * 100) / 100; }
 function fmt(v) { return v === null || v === undefined ? '' : String(r2(v)); }
+function fmtKg(v) { return Math.round(Number(v)).toLocaleString('en-NZ'); }
 function mins(hhmm) {
   if (!hhmm) return null;
   const p = String(hhmm).split(':');
@@ -143,7 +144,14 @@ function renderBoard(plan, day) {
     const planLink = '/?week=' + week + '&day=' + day + '&team=' + t.id;
     let body = breaks;
     let planned = 0;
-    list.forEach(function (e) { planned += Number(e.budget) || 0; });
+    let kg = 0;
+    list.forEach(function (e) { planned += Number(e.budget) || 0; kg += Number(e.kg) || 0; });
+    // Back-to-back panels alternate light and dark, like the workbook. A panel keeps its shade across Budget, Est, Actual and Rework.
+    const shade = {};
+    const keyOf = function (e) { return e.ref ? e.ref.toUpperCase() : '#' + e.id; };
+    LANES.forEach(function (l) {
+      layLane(list, l, people).bars.forEach(function (b) { if (!(keyOf(b.e) in shade)) shade[keyOf(b.e)] = Object.keys(shade).length % 2; });
+    });
 
     lanes.forEach(function (lane, li) {
       const laid = layLane(list, lane, people);
@@ -154,19 +162,21 @@ function renderBoard(plan, day) {
         const left = li * laneW + b.col * w;
         const over = b.end > DAY_END;
         const vis = b.pieces.filter(function (p) { return p[0] < DAY_END; }).map(function (p) { return [p[0], Math.min(p[1], DAY_END)]; });
-        const title = (e.ref || 'No Ref') + ' · ' + lane.name + ' ' + fmt(b.hrs) + ' hrs' + (people > 1 ? ' ÷ ' + people + ' = ' + b.each + ' hrs each' : '') +
+        const name = e.ref || 'Other work'; // hours with no panel number
+        const title = name + (lane.k === 'b' && e.kg ? ' · ' + fmtKg(e.kg) + ' kg' : '') + ' · ' + lane.name + ' ' + fmt(b.hrs) + ' hrs' + (people > 1 ? ' ÷ ' + people + ' = ' + b.each + ' hrs each' : '') +
           ' · ' + clock(b.start) + ' to ' + clock(b.end) + (b.guessed ? ' (no start time: placed after the previous one)' : '');
         const ends = over ? '+' + r2((b.end - DAY_END) / 60) + ' h past ' + clock(DAY_END) : clock(b.end);
         vis.forEach(function (p, k) {
           const first = k === 0; const last = k === vis.length - 1;
           const h = Math.max(15, y(p[1]) - y(p[0]));
           let inner = '';
-          if (first) inner += '<b>' + esc(e.ref || 'No Ref') + '</b>';
+          if (first) inner += '<b>' + esc(name) + '</b>';
           if (first && h >= 34) inner += '<span>' + fmt(b.hrs) + ' hrs</span>';
-          if (last && !b.trimmed && h >= (first ? 52 : 17)) inner += '<span class="end">' + ends + '</span>';
+          if (first && lane.k === 'b' && e.kg && h >= 48) inner += '<span>' + fmtKg(e.kg) + ' kg</span>';
+          if (last && !b.trimmed && h >= (first ? (lane.k === 'b' && e.kg ? 66 : 52) : 17)) inner += '<span class="end">' + ends + '</span>';
           body += '<a class="bar' + (first ? '' : ' cont') + '" href="' + planLink + '&entry=' + e.id + '" title="' + esc(title) + '"' +
             ' style="left:calc(' + left.toFixed(2) + '% + 3px);width:calc(' + w.toFixed(2) + '% - 6px);top:' + (y(p[0]) + 1) + 'px;height:' + (h - 1) + 'px;' +
-            'background:' + lane.fill + ';border-color:' + lane.edge + ';color:' + lane.ink + '">' + inner + '</a>';
+            'background:' + (shade[keyOf(e)] ? lane.dark : lane.fill) + ';border-color:' + lane.edge + ';color:' + lane.ink + '">' + inner + '</a>';
         });
       });
     });
@@ -182,7 +192,8 @@ function renderBoard(plan, day) {
       '<span' + (names ? '' : ' class="add"') + '>' + esc(names || '+ staff') + '</span></a>' +
       (named ? '<div class="lanes">' + laneHead + '</div>' : '') +
       '<div class="tbody" data-team="' + t.id + '" data-name="' + esc(t.name) + '" style="height:' + height + 'px;background-size:100% ' + (rowPx * 4) + 'px">' + body + '</div>' +
-      '<div class="tot">' + (planned ? fmt(planned) : '') + '</div><div class="tot lab">' + (labour ? fmt(labour) : '') + '</div></section>';
+      '<div class="tot">' + (planned ? fmt(planned) : '') + '</div><div class="tot lab">' + (labour ? fmt(labour) : '') + '</div>' +
+      '<div class="tot lab">' + (kg ? fmtKg(kg) : '') + '</div></section>';
   });
 
   let days = '';
@@ -206,7 +217,7 @@ function renderBoard(plan, day) {
     '<button class="print" onclick="window.print()">Print</button></div>' +
     '<div class="boardwrap"><div class="board">' +
     '<div class="times"><div class="thead"></div>' + (named ? '<div class="lanes"><span>&nbsp;</span></div>' : '') +
-    '<div style="height:' + height + 'px">' + times + '</div><div class="tot">Planned</div><div class="tot lab">Labour</div></div>' +
+    '<div style="height:' + height + 'px">' + times + '</div><div class="tot">Planned</div><div class="tot lab">Labour</div><div class="tot lab">KG</div></div>' +
     cols + '</div></div>' +
     // Quick plan: click a slot, type a job number or panel, pick it. The server sets the budget; it can't be typed.
     '<div id="qp" class="qp" hidden role="dialog" aria-label="Plan a panel">' +
@@ -296,7 +307,7 @@ function renderBoard(plan, day) {
     '.qpl .r{font-weight:600;font-size:14px}.qpl .j{font-size:12px;color:#4B5563}.qpl .h{font-weight:600;font-size:13px}' +
     '.qpl .c,.qpl .w{grid-column:1 / -1;font-size:11px;color:#4B5563}.qpl .c.late{color:#B91C1C}.none2{font-size:13px;color:#4B5563;padding:6px}' +
     '@media print{.top,.print,.bbar form,.days,.qp,.slotmark,.hov,.team.idle,.add{display:none!important}.main{padding:0}body{background:#fff}' +
-    '.boardwrap{overflow:visible;border:none}.board{zoom:.92;width:100%;min-width:0}.team{min-width:0!important}@page{size:A3 landscape;margin:8mm}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}' +
+    '.boardwrap{overflow:visible;border:none}.board{zoom:.9;width:100%;min-width:0}.team{min-width:0!important}@page{size:A3 landscape;margin:8mm}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}' +
     '</style>';
   return { body: body, css: css };
 }
