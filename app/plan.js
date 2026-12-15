@@ -199,6 +199,7 @@
 
   // Over budget: the entry still saves, but stays UNAPPROVED until Paul approves it. A reason helps him decide.
   function reasonHtml(prefix, show) {
+    show = show && S.plan.rules.approvals;
     return '<div class="reason" id="' + prefix + 'reasonBox"' + (show ? '' : ' style="display:none"') + '><label>Why the extra hours? (goes to Paul with the request)' +
       '<input id="' + prefix + 'reason" maxlength="400" placeholder="e.g. cage redone after drawing change"></label></div>';
   }
@@ -220,7 +221,7 @@
     var tol = S.plan.rules.matchTolerance;
     if (Math.abs(diff) <= tol) return '<div class="note n-green">Week total ' + total + ' hrs matches the Production Board budget of ' + board + ' hrs.</div>';
     if (diff > 0) return '<div class="note n-red"><b>Over budget.</b> Week total would be ' + total + ' hrs against ' + board + ' hrs on the Production Board (+' + diff + '). ' +
-      'It will save, but stay red as <b>UNAPPROVED</b> until Paul approves the extra hours.</div>';
+      (S.plan.rules.approvals ? 'It will save, but stay red as <b>UNAPPROVED</b> until Paul approves the extra hours.' : '') + '</div>';
     return '<div class="note n-amber">Week total ' + total + ' hrs of ' + board + ' hrs budget. ' + r2(-diff) + ' hrs still to plan.</div>';
   }
 
@@ -261,7 +262,7 @@
       '</div>';
     $('n_budget').addEventListener('input', function () {
       $('liveNote').innerHTML = liveNote(planned, $('n_budget').value, sel.hrs);
-      $('n_reasonBox').style.display = isOver(planned, $('n_budget').value, sel.hrs) ? '' : 'none';
+      $('n_reasonBox').style.display = S.plan.rules.approvals && isOver(planned, $('n_budget').value, sel.hrs) ? '' : 'none';
     });
   }
 
@@ -327,7 +328,7 @@
     $('counts').innerHTML =
       '<span class="chip c-match">' + (c.match || 0) + ' match</span>' +
       '<span class="chip c-over">' + (c.over || 0) + ' over' + (c.unapproved ? ' (' + c.unapproved + ' unapproved)' : '') + '</span>' +
-      '<span class="chip c-approved">' + (c.approved || 0) + ' approved over</span>' +
+      (S.plan.rules.approvals ? '<span class="chip c-approved">' + (c.approved || 0) + ' approved over</span>' : '') +
       '<span class="chip c-under">' + (c.under || 0) + ' under</span>' +
       '<span class="chip c-notfound">' + (c.notfound || 0) + ' not on board</span>' +
       '<span class="chip c-noref">' + (c.noref || 0) + ' no Ref</span>';

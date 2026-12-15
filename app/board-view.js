@@ -272,7 +272,7 @@ function renderBoard(plan, day, opts) {
     '<div class="days" role="group" aria-label="Day">' + days + '</div>' +
     '<button class="print" onclick="window.print()">Print for the whiteboard</button></div>' +
     '<div class="ctl"><span class="lbl">Show</span>' + showCtl + '<span class="lbl" style="margin-left:12px">Rows</span>' + rowCtl +
-    '<span class="hint"><b>To plan: click a start time under a team, then pick the panel. The budget fills in from the Production Board.</b> Each bar ends with hours per person and its finish time. An orange foot means it doesn’t fit in the day. A red or amber Budget label means the week total is over or under the Production Board. A red Budget bar marked UNAPPROVED is over budget and waiting for Paul; blue means Paul approved it.</span></div>' +
+    '<span class="hint">Click a time under a team to plan a panel.</span></div>' +
     '<div class="boardwrap"><div class="board">' +
     '<div class="times"><div class="thead"></div><div class="lanes"><span style="text-align:right;padding-right:8px">Time</span></div>' +
     '<div class="tcol" style="height:' + height + 'px">' + times + '</div><div class="tot"><span style="text-align:right;padding-right:8px">Totals</span></div></div>' +

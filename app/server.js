@@ -7,7 +7,7 @@
 //   /budget    Budget view (Paul): every panel in a week, planned vs Production Board budget, by job, Export to Excel
 //   /status    Database and Production Board status
 //   /load      Refresh the Production Board from a file or SharePoint; import history and staff from the Reo workbook
-//   /approve   Approvals: over-budget requests. View only, until Paul enters his 4-digit PIN (APPROVER_PIN setting) on that device
+//   /approve   Approvals (switched off 16 Dec, see APPROVALS_ON): over-budget requests. View only, until Paul enters his 4-digit PIN (APPROVER_PIN setting) on that device
 // API (the screens use these; the AI agent can use the same named functions later):
 //   GET    /api/plan?week=YYYY-MM-DD           week entries + budget checks + staff
 //   GET    /api/trends?weeks=N                 trends (0 = all weeks)
@@ -53,6 +53,11 @@ const RULES = {
   lookAheadWeeks: 8,     // ...and forward this far
   cbTeamId: 9            // Cut & Bend uses the Production Board's C&B hours; Teams 1-8 use FIX hours
 };
+
+// Over-budget approvals are switched off (Glenn, 16 Dec): the budget is locked to the Production Board now, so they were just
+// noise on the screens. Past requests stay in the database. To bring them back, set APPROVALS=on in Azure.
+const APPROVALS_ON = process.env.APPROVALS === 'on';
+RULES.approvals = APPROVALS_ON;
 
 let poolPromise = null;
 function getPool() {
@@ -268,7 +273,7 @@ function checkKeyFor(e) {
 async function checkWeek(week, entries) {
   if (!entries) entries = await getPlannerWeek(week);
   const board = await getBoard();
-  const requests = await getLatestRequests(week);
+  const requests = APPROVALS_ON ? await getLatestRequests(week) : {};
   const groups = {};
   const order = [];
   entries.forEach(function (e) {
@@ -295,7 +300,7 @@ async function checkWeek(week, entries) {
         if (Math.abs(g.diff) <= RULES.matchTolerance) { g.status = 'match'; g.label = 'Matches budget'; }
         else if (g.diff > 0) { g.status = 'over'; g.label = 'Over by ' + g.diff + ' hrs'; }
         else { g.status = 'under'; g.label = 'Under by ' + r2(-g.diff) + ' hrs'; }
-        if (g.status === 'over' && (g.screen || week >= APPROVALS_FROM)) applyApproval(g, requests[g.dept + '|' + refKey(g.ref)]);
+        if (APPROVALS_ON && g.status === 'over' && (g.screen || week >= APPROVALS_FROM)) applyApproval(g, requests[g.dept + '|' + refKey(g.ref)]);
       }
     }
     counts[g.status]++;
@@ -353,6 +358,7 @@ async function syncAllRequests(who) {
 }
 
 async function syncAllQuietly(who) {
+  if (!APPROVALS_ON) return null;
   try { return await syncAllRequests(who); } catch (e) { console.error('Approval requests not updated:', e.message); return null; }
 }
 
@@ -432,6 +438,7 @@ async function syncBudgetRequest(week, dept, ref, who, reason, budgetChanged) {
 
 // Runs the sync without ever failing the save it follows (the entry is already saved and logged).
 async function syncAfterSave(week, dept, ref, who, reason, budgetChanged) {
+  if (!APPROVALS_ON) return null;
   try {
     return await syncBudgetRequest(week, dept, ref, who, reason, budgetChanged);
   } catch (e) {
@@ -496,6 +503,7 @@ async function getRequests() {
 
 // Named function: Paul approves or declines a pending request. Only his key can do this.
 async function decideRequest(id, decision, note, cred) {
+  if (!APPROVALS_ON) throw new Error('Approvals are switched off.');
   if (!isApprover(cred)) throw new Error('Only ' + APPROVER_NAME + ' can approve or decline: enter the PIN first.');
   if (decision !== 'approve' && decision !== 'decline') throw new Error('Choose approve or decline.');
   const pool = await getPool();
@@ -651,10 +659,10 @@ async function searchBoard(week, teamId, q) {
 const STATUS_ORDER = { notfound: 0, noref: 1, over: 2, approved: 3, under: 4, match: 5 };
 const PROBLEMS = ['over', 'notfound', 'noref'];
 const SHOW_OPTIONS = [
-  ['all', 'All panels'], ['problems', 'Problems only (over, not on board, no Ref)'], ['over', 'Over budget (not approved yet)'],
+  ['all', 'All panels'], ['problems', 'Problems only (over, not on board, no Ref)'], ['over', APPROVALS_ON ? 'Over budget (not approved yet)' : 'Over budget'],
   ['approved', 'Approved over budget'],
   ['under', 'Under budget'], ['notfound', 'Not on the Production Board'], ['noref', 'No Ref yet'], ['match', 'Matches budget']
-];
+].filter(function (o) { return APPROVALS_ON || o[0] !== 'approved'; });
 
 function cleanBudgetFilters(f) {
   f = f || {};
@@ -1286,7 +1294,7 @@ const WHO_SCRIPT =
   '})();</script>';
 
 function page(title, active, body, extraHead) {
-  const links = [['/board', 'Board'], ['/trends', 'Trends'], ['/week', 'Week view'], ['/budget', 'Budget view'], ['/approve', 'Approvals'], ['/status', 'Status'], ['/load', 'Load data'], ['/', 'Plan']];
+  const links = [['/board', 'Board'], ['/trends', 'Trends'], ['/week', 'Week view'], ['/budget', 'Budget view'], ['/approve', 'Approvals'], ['/status', 'Status'], ['/load', 'Load data'], ['/', 'Plan']].filter(function (l) { return APPROVALS_ON || l[0] !== '/approve'; });
   let nav = '';
   links.forEach(function (l) {
     const cls = (l[0] === '/' ? 'cta' : '') + (l[0] === active ? ' on' : '');
@@ -1470,11 +1478,11 @@ async function weekPage(query) {
     '<span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">' +
     '<span class="chip c-match">' + (c.match || 0) + ' match</span>' +
     '<span class="chip c-over">' + (c.over || 0) + ' over' + (c.unapproved ? ' (' + c.unapproved + ' unapproved)' : '') + '</span>' +
-    '<span class="chip c-approved">' + (c.approved || 0) + ' approved over</span>' +
+    (APPROVALS_ON ? '<span class="chip c-approved">' + (c.approved || 0) + ' approved over</span>' : '') +
     '<span class="chip c-under">' + (c.under || 0) + ' under</span>' +
     '<span class="chip c-notfound">' + (c.notfound || 0) + ' not on board</span>' +
     '<span class="chip c-noref">' + (c.noref || 0) + ' no Ref</span></span></div>' +
-    '<p style="margin:0 0 10px;color:#4B5563;font-size:13px">Each Ref\'s budget for the week is checked against the Production Board. Red: over budget (unapproved) or not on the board. Blue: over budget, approved by Paul. Amber: under budget or no Ref. Click a Ref to open it, or + to plan that team and day.</p>' +
+    '<p style="margin:0 0 10px;color:#4B5563;font-size:13px">Each Ref\'s budget for the week is checked against the Production Board. ' + (APPROVALS_ON ? 'Red: over budget (unapproved) or not on the board. Blue: over budget, approved by Paul.' : 'Red: over budget or not on the board.') + ' Amber: under budget or no Ref. Click a Ref to open it, or + to plan that team and day.</p>' +
     '<div class="wrap"><table class="pl"><thead>' + head1 + head2 + '</thead><tbody>' + weekRow + body + '</tbody></table></div>', css);
 }
 
@@ -1528,7 +1536,7 @@ async function budgetPage(query) {
     esc(signed(t.diff) || '0') + '</b><small>planned minus board</small></div>' +
     '</div>' +
     '<div class="chips"><span class="chip c-over">' + c.over + ' over</span><span class="chip c-notfound">' + c.notfound + ' not on board</span>' +
-    '<span class="chip c-approved">' + c.approved + ' approved over</span>' +
+    (APPROVALS_ON ? '<span class="chip c-approved">' + c.approved + ' approved over</span>' : '') +
     '<span class="chip c-noref">' + c.noref + ' no Ref</span><span class="chip c-under">' + c.under + ' under</span>' +
     '<span class="chip c-match">' + c.match + ' match</span></div>';
 
@@ -2008,6 +2016,7 @@ const server = http.createServer(async function (req, res) {
       sendJson(res, 200, { ok: true, result: await decideRequest(Number(rq[1]), d.decision, d.note, cred) });
       return;
     }
+    if (url === '/approve' && !APPROVALS_ON) { res.writeHead(302, { Location: '/board' }); res.end(); return; } // old links land on the Board
     if (url === '/approve' && req.method === 'POST') {
       const f = new URLSearchParams(await readBody(req, 20000));
       const headers = { 'Content-Type': 'text/html; charset=utf-8' };
