@@ -56,10 +56,16 @@ function workPieces(start, minutes) {
 
 // One lane of one team: bars from each entry's own start time (no start: straight after the previous bar).
 // Bars that overlap by more than 30 minutes go side by side; a small overlap just trims the earlier bar.
-function layLane(list, lane, people) {
+function layLane(list, lane, people, carried) {
   const n = Math.max(1, people);
   const bars = [];
   let cursor = DAY_START;
+  // What's left of a long cage from the day before goes first, from the start of the day
+  (carried || []).forEach(function (c) {
+    const w = workPieces(DAY_START, c.hrs / n * 60);
+    cursor = Math.max(cursor, w.end);
+    bars.push({ e: c.e, hrs: c.hrs, each: r2(c.hrs / n), start: DAY_START, end: w.end, pieces: w.pieces, guessed: false, col: 0, carried: true });
+  });
   list.slice().sort(function (a, b) {
     const ma = mins(a.start); const mb = mins(b.start);
     if (ma === null && mb === null) return a.id - b.id;
@@ -92,6 +98,32 @@ function layLane(list, lane, people) {
   return { bars: bars, cols: Math.max(1, colEnds.length) };
 }
 
+// No staff set yet: the workbook always divides by 2, so do the same until names go in.
+const DEFAULT_PEOPLE = 2;
+const RUNS_ON = 3; // minutes past the end of the day before a bar counts as running on
+
+// Long cages run into the next day (Paul, 15 Dec): whatever doesn't fit by 6:45pm carries on from 6:00am on that team's next day.
+// Saturday goes to Monday. It's one entry with one budget; only the drawing is split. Returns what carries INTO the given day, by lane.
+function carriedInto(teamId, day, plan, prev) {
+  const steps = [];
+  [prev || { entries: [], crew: [] }, plan].forEach(function (p, i) {
+    for (let d = 0; d < (i === 0 ? 6 : day); d++) steps.push({ p: p, d: d });
+  });
+  let carry = {};
+  steps.forEach(function (st) {
+    const list = st.p.entries.filter(function (e) { return e.day === st.d && e.team_id === teamId; });
+    const crew = (st.p.crew || []).filter(function (c) { return c.day === st.d && c.team_id === teamId; })[0];
+    const people = crew && crew.members.length ? crew.members.length : DEFAULT_PEOPLE;
+    const next = {};
+    LANES.forEach(function (l) {
+      next[l.k] = layLane(list, l, people, carry[l.k]).bars.filter(function (b) { return b.end > DAY_END + RUNS_ON; })
+        .map(function (b) { return { e: b.e, hrs: (b.end - Math.max(DAY_END, b.start)) / 60 * people }; });
+    });
+    carry = next;
+  });
+  return carry;
+}
+
 // The switch between Paul's two views, shown at the top of both.
 const SWITCH_CSS =
   '.vsw{display:inline-flex;background:#fff;border:1px solid #C6C7C9;border-radius:999px;padding:3px;margin-bottom:14px}' +
@@ -105,7 +137,7 @@ function viewSwitch(active, week) {
 
 // The Board does one job (Glenn, 16 Dec): which team ties which panel, and when. Checks, totals by type and switches live
 // on the other pages. Est, Actual and Rework only take up room for a team that has some that day.
-function renderBoard(plan, day) {
+function renderBoard(plan, day, prev) {
   const week = plan.week;
   const date = addDays(week, day);
   const slot = 15;
@@ -118,9 +150,12 @@ function renderBoard(plan, day) {
   (plan.crew || []).forEach(function (c) { if (c.day === day) crewBy[c.team_id] = c.members; });
   const dayEntries = plan.entries.filter(function (e) { return e.day === day; });
   const lanesBy = {};
+  const carryBy = {};
+  const shownEntries = {}; // every entry on screen, for the edit box
   plan.teams.forEach(function (t) {
+    carryBy[t.id] = carriedInto(t.id, day, plan, prev);
     lanesBy[t.id] = LANES.filter(function (l) {
-      return l.k === 'b' || dayEntries.some(function (e) { return e.team_id === t.id && Number(e[l.field]) > 0; });
+      return l.k === 'b' || (carryBy[t.id][l.k] || []).length || dayEntries.some(function (e) { return e.team_id === t.id && Number(e[l.field]) > 0; });
     });
   });
   const named = plan.teams.some(function (t) { return lanesBy[t.id].length > 1; }); // lane names only when there's more than Budget
@@ -139,7 +174,9 @@ function renderBoard(plan, day) {
   plan.teams.forEach(function (t) {
     const lanes = lanesBy[t.id];
     const members = crewBy[t.id] || [];
-    const people = members.length;
+    const people = members.length || DEFAULT_PEOPLE;
+    const carry = carryBy[t.id];
+    let any = false;
     const list = dayEntries.filter(function (e) { return e.team_id === t.id; });
     const planLink = '/?week=' + week + '&day=' + day + '&team=' + t.id;
     let body = breaks;
@@ -150,33 +187,35 @@ function renderBoard(plan, day) {
     const shade = {};
     const keyOf = function (e) { return e.ref ? e.ref.toUpperCase() : '#' + e.id; };
     LANES.forEach(function (l) {
-      layLane(list, l, people).bars.forEach(function (b) { if (!(keyOf(b.e) in shade)) shade[keyOf(b.e)] = Object.keys(shade).length % 2; });
+      layLane(list, l, people, carry[l.k]).bars.forEach(function (b) { if (!(keyOf(b.e) in shade)) shade[keyOf(b.e)] = Object.keys(shade).length % 2; });
     });
 
     lanes.forEach(function (lane, li) {
-      const laid = layLane(list, lane, people);
+      const laid = layLane(list, lane, people, carry[lane.k]);
       const laneW = 100 / lanes.length;
       laid.bars.forEach(function (b) {
         const e = b.e;
         const w = laneW / laid.cols;
         const left = li * laneW + b.col * w;
-        const over = b.end > DAY_END;
+        const over = b.end > DAY_END + RUNS_ON;
+        any = true;
+        shownEntries[e.id] = { ref: e.ref, date: e.work_date, team: e.team_id, start: e.start, budget: e.budget, est: e.est, actual: e.actual, rework: e.rework, kg: e.kg };
         const vis = b.pieces.filter(function (p) { return p[0] < DAY_END; }).map(function (p) { return [p[0], Math.min(p[1], DAY_END)]; });
         const name = e.ref || 'Other work'; // hours with no panel number
-        const title = name + (lane.k === 'b' && e.kg ? ' · ' + fmtKg(e.kg) + ' kg' : '') + ' · ' + lane.name + ' ' + fmt(b.hrs) + ' hrs' + (people > 1 ? ' ÷ ' + people + ' = ' + b.each + ' hrs each' : '') +
+        const title = name + (b.carried ? ' (continued from the day before)' : '') + (lane.k === 'b' && e.kg ? ' · ' + fmtKg(e.kg) + ' kg' : '') + ' · ' + lane.name + ' ' + fmt(b.hrs) + ' hrs' + (people > 1 ? ' ÷ ' + people + ' = ' + b.each + ' hrs each' : '') +
           ' · ' + clock(b.start) + ' to ' + clock(b.end) + (b.guessed ? ' (no start time: placed after the previous one)' : '');
-        const ends = over ? '+' + r2((b.end - DAY_END) / 60) + ' h past ' + clock(DAY_END) : clock(b.end);
+        const ends = over ? 'continues ' + DAY_NAMES[day === 5 ? 0 : day + 1] : clock(b.end);
         vis.forEach(function (p, k) {
           const first = k === 0; const last = k === vis.length - 1;
           const h = Math.max(15, y(p[1]) - y(p[0]));
           let inner = '';
           if (first) inner += '<b>' + esc(name) + '</b>';
-          if (first && h >= 34) inner += '<span>' + fmt(b.hrs) + ' hrs</span>';
-          if (first && lane.k === 'b' && e.kg && h >= 48) inner += '<span>' + fmtKg(e.kg) + ' kg</span>';
-          if (last && !b.trimmed && h >= (first ? (lane.k === 'b' && e.kg ? 66 : 52) : 17)) inner += '<span class="end">' + ends + '</span>';
-          body += '<a class="bar' + (first ? '' : ' cont') + '" href="' + planLink + '&entry=' + e.id + '" title="' + esc(title) + '"' +
+          if (first && h >= 34) inner += '<span>' + (b.carried ? 'continued' : fmt(b.hrs) + ' hrs') + '</span>';
+          if (first && !b.carried && lane.k === 'b' && e.kg && h >= 48) inner += '<span>' + fmtKg(e.kg) + ' kg</span>';
+          if (last && !b.trimmed && h >= (first ? (lane.k === 'b' && e.kg && !b.carried ? 66 : 52) : 17)) inner += '<span class="end">' + ends + '</span>';
+          body += '<div class="bar' + (first && !b.carried ? '' : ' cont') + '" role="button" tabindex="0" data-id="' + e.id + '" title="' + esc(title) + '"' +
             ' style="left:calc(' + left.toFixed(2) + '% + 3px);width:calc(' + w.toFixed(2) + '% - 6px);top:' + (y(p[0]) + 1) + 'px;height:' + (h - 1) + 'px;' +
-            'background:' + (shade[keyOf(e)] ? lane.dark : lane.fill) + ';border-color:' + lane.edge + ';color:' + lane.ink + '">' + inner + '</a>';
+            'background:' + (shade[keyOf(e)] ? lane.dark : lane.fill) + ';border-color:' + lane.edge + ';color:' + lane.ink + '">' + inner + '</div>';
         });
       });
     });
@@ -187,14 +226,25 @@ function renderBoard(plan, day) {
     let laneHead = '';
     if (named) lanes.forEach(function (l) { laneHead += '<span style="color:' + l.ink + '">' + (lanes.length > 1 ? l.name : '&nbsp;') + '</span>'; });
 
-    cols += '<section class="team' + (list.length ? '' : ' idle') + '" aria-label="' + esc(t.name) + '" style="flex-grow:' + lanes.length + ';min-width:' + Math.max(118, lanes.length * 58) + 'px">' +
-      '<a class="thead" href="' + planLink + '#crew" title="' + esc(names ? names + ' (click to change)' : 'Set who is on ' + t.name) + '"><b>' + esc(t.name) + '</b>' +
+    cols += '<section class="team' + (any ? '' : ' idle') + '" aria-label="' + esc(t.name) + '" style="flex-grow:' + lanes.length + ';min-width:' + Math.max(118, lanes.length * 58) + 'px">' +
+      '<a class="thead" href="' + planLink + '#crew" title="' + esc(names ? names + ' (click to change)' : 'Set who is on ' + t.name + ' (hours are split by ' + DEFAULT_PEOPLE + ' until then)') + '"><b>' + esc(t.name) + '</b>' +
       '<span' + (names ? '' : ' class="add"') + '>' + esc(names || '+ staff') + '</span></a>' +
       (named ? '<div class="lanes">' + laneHead + '</div>' : '') +
       '<div class="tbody" data-team="' + t.id + '" data-name="' + esc(t.name) + '" style="height:' + height + 'px;background-size:100% ' + (rowPx * 4) + 'px">' + body + '</div>' +
       '<div class="tot">' + (planned ? fmt(planned) : '') + '</div><div class="tot lab">' + (labour ? fmt(labour) : '') + '</div>' +
       '<div class="tot lab">' + (kg ? fmtKg(kg) : '') + '</div></section>';
   });
+
+  let dayOpts = '';
+  [0, 7].forEach(function (wk) {
+    for (let d = 0; d < 6; d++) {
+      const iso = addDays(week, wk + d);
+      const ddt = new Date(iso);
+      dayOpts += '<option value="' + iso + '">' + DAY_NAMES[d] + ' ' + ddt.getUTCDate() + '/' + (ddt.getUTCMonth() + 1) + '</option>';
+    }
+  });
+  let teamOpts = '';
+  plan.teams.forEach(function (t) { teamOpts += '<option value="' + t.id + '">' + esc(t.name) + '</option>'; });
 
   let days = '';
   for (let d = 0; d < 6; d++) {
@@ -227,6 +277,14 @@ function renderBoard(plan, day) {
     '<label class="qpe">Est <input id="qpE" type="number" step="0.01" min="0" inputmode="decimal"></label></div>' +
     '<div id="qpHn" class="qphn"></div>' +
     '<div id="qpM" class="qpm" role="status"></div><div id="qpL" class="qpl"></div></div>' +
+    // Click a bar: move it, change it or remove it.
+    '<form id="ep" class="qp" hidden role="dialog" aria-label="Change a panel" autocomplete="off">' +
+    '<div class="qph"><b id="epT"></b><button type="button" id="epX" aria-label="Close">×</button></div><div id="epS" class="qphn"></div>' +
+    '<div class="epg"><label>Day<select id="epD">' + dayOpts + '</select></label><label>Team<select id="epG">' + teamOpts + '</select></label><label>Start<input id="epB" type="time" step="900"></label></div>' +
+    '<div class="epg four"><label>Hours<input id="epH" type="number" step="0.01" min="0" inputmode="decimal"></label><label>Est<input id="epE" type="number" step="0.01" min="0" inputmode="decimal"></label>' +
+    '<label>Actual<input id="epA" type="number" step="0.01" min="0" inputmode="decimal"></label><label>Rework<input id="epR" type="number" step="0.01" min="0" inputmode="decimal"></label></div>' +
+    '<div id="epM" class="qpm" role="status"></div>' +
+    '<div class="epb"><button type="submit" class="go">Save</button><button type="button" id="epK" class="rm">Remove</button></div></form>' +
     '<script>(function(){var W=' + JSON.stringify(week) + ',D=' + day + ',SLOT=' + slot + ',ROW=' + rowPx + ',START=' + DAY_START + ',DATE=' + JSON.stringify(date) + ';' +
     'var pop=document.getElementById("qp"),Q=document.getElementById("qpQ"),E=document.getElementById("qpE"),H=document.getElementById("qpH"),HN=document.getElementById("qpHn"),L=document.getElementById("qpL"),M=document.getElementById("qpM"),cur=null,mark=null,tm=null,res=[],ready=false,want=false,busy=false,own=false;' +
     'var DN=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];' +
@@ -239,11 +297,13 @@ function renderBoard(plan, day) {
     ' mark=document.createElement("div");mark.className="slotmark";mark.style.top=((m-START)/SLOT*ROW)+"px";mark.style.height=ROW+"px";tb.appendChild(mark);' +
     ' document.getElementById("qpT").textContent=tb.dataset.name+" · "+ck(m);Q.value="";E.value="";H.value="";own=false;M.textContent="";M.className="qpm";' +
     ' pop.hidden=false;pop.style.left=Math.max(8,Math.min(ev.clientX+12,window.innerWidth-356))+"px";pop.style.top=Math.max(8,Math.min(ev.clientY-20,window.innerHeight-430))+"px";Q.focus();find();}' +
+    'function go(a){location.href="/board?week="+a.week+"&day="+a.day+"&hl="+a.id;}' +
+    'function rank(o){return o.full?3:o.cast<=DATE?2:o.hrs?0:1;}' +
     'function draw(){var h="";res.forEach(function(o,i){var done=o.full,late=o.cast<=DATE;' +
-    ' h+="<button data-i=\\""+i+"\\""+(done?" disabled":"")+"><span class=r>"+es(o.ref)+"</span><span class=j>"+es(o.job)+"</span>"+' +
+    ' h+="<button data-i=\\""+i+"\\""+(done?" class=done":"")+"><span class=r>"+es(o.ref)+"</span><span class=j>"+es(o.job)+"</span>"+' +
     ' "<span class=h>"+(done?"planned":!o.hrs?"no budget":(o.planned>0?o.left+" of "+o.hrs+" hrs left":o.hrs+" hrs"))+"</span>"+' +
     ' "<span class=\\"c"+(late&&!done?" late":"")+"\\">casts "+dl(o.cast)+(late&&!done?" (not before this day)":"")+"</span>"+' +
-    ' (o.where?"<span class=w>Planned: "+es(o.where)+"</span>":"")+"</button>";});' +
+    ' (o.where?"<span class=w>Planned: "+es(o.where)+(done?" <u>Show me</u>":"")+"</span>":"")+"</button>";});' +
     ' L.innerHTML=h||"<div class=none2>No panel on the Production Board matches.</div>";}' +
     // Hours: shows what's left on the panel Enter would add, greyed. Only touched to share a cage: own = someone typed their own.
     'function first(){return res.filter(function(x){return !x.full;})[0];}' +
@@ -254,7 +314,7 @@ function renderBoard(plan, day) {
     'function pick(){var o=first();if(o)add(o);}' +
     // Enter before the list has caught up waits for it, so it never adds a panel from the old list
     'function find(){clearTimeout(tm);ready=false;want=false;tm=setTimeout(function(){if(!cur)return;var q=Q.value;fetch("/api/search?week="+W+"&team="+cur.team+"&q="+encodeURIComponent(q)).then(function(r){return r.json();}).then(function(j){' +
-    ' if(!cur||q!==Q.value)return;res=j.ok?j.result.results:[];ready=true;draw();hrs();if(!j.ok){M.textContent=j.error;M.className="qpm bad";}if(want){want=false;pick();}});},150);}' +
+    ' if(!cur||q!==Q.value)return;res=j.ok?j.result.results:[];res=res.map(function(o,i){return [rank(o),i,o];}).sort(function(a,b){return a[0]-b[0]||a[1]-b[1];}).map(function(x){return x[2];});ready=true;draw();hrs();if(!j.ok){M.textContent=j.error;M.className="qpm bad";}if(want){want=false;pick();}});},150);}' +
     'function add(o){if(!cur||busy)return;busy=true;M.textContent="Adding "+o.ref+"…";M.className="qpm";' +
     ' var b={week:W,day:D,team_id:cur.team,ref:o.ref,start:hm(cur.m),est:E.value};if(own&&H.value!=="")b.hours=H.value;' +
     ' fetch("/api/entries",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)})' +
@@ -266,14 +326,37 @@ function renderBoard(plan, day) {
     ' tb.addEventListener("mousemove",function(ev){var row=Math.floor((ev.clientY-tb.getBoundingClientRect().top)/ROW);if(row<0||ev.target.closest(".bar")){hov.remove();return;}' +
     '  hov.style.top=row*ROW+"px";hov.style.height=ROW+"px";hov.textContent="+ "+ck(START+row*SLOT);if(hov.parentNode!==tb)tb.appendChild(hov);});' +
     'tb.addEventListener("click",function(ev){if(ev.target.closest(".bar"))return;' +
-    ' var r=tb.getBoundingClientRect();var row=Math.floor((ev.clientY-r.top)/ROW);if(row<0)return;open(tb,START+row*SLOT,ev);});});' +
+    ' shut();var r=tb.getBoundingClientRect();var row=Math.floor((ev.clientY-r.top)/ROW);if(row<0)return;open(tb,START+row*SLOT,ev);});});' +
     'Q.addEventListener("input",find);' +
     '[Q,E,H].forEach(function(x){x.addEventListener("keydown",function(ev){if(ev.key==="Enter"){if(ready)pick();else want=true;}});});' +
     'H.addEventListener("focus",function(){hrs();H.select();});H.addEventListener("blur",hrs);' +
     'H.addEventListener("input",function(){M.textContent="";M.className="qpm";own=H.value!=="";hrs2();});' +
-    'L.addEventListener("click",function(ev){var b=ev.target.closest("button[data-i]");if(b&&!b.disabled)add(res[Number(b.dataset.i)]);});' +
+    'L.addEventListener("click",function(ev){var b=ev.target.closest("button[data-i]");if(!b)return;var o=res[Number(b.dataset.i)];if(!o.full)add(o);else if(o.at)go(o.at);});' +
     'document.getElementById("qpX").onclick=close;document.addEventListener("keydown",function(ev){if(ev.key==="Escape")close();});' +
     'var sy=sessionStorage.getItem("reoScroll");if(sy){sessionStorage.removeItem("reoScroll");window.scrollTo(0,Number(sy));}' +
+    // ----- change, move or remove -----
+    'var ENT=' + JSON.stringify(shownEntries).replace(/</g, '\\u003c') + ';' +
+    'var ep=document.getElementById("ep"),ed=null,sure=false,saving=false;function el(i){return document.getElementById("ep"+i);}' +
+    'function say(t,bad){el("M").textContent=t||"";el("M").className="qpm"+(bad?" bad":"");}' +
+    'function shut(){ep.hidden=true;ed=null;document.querySelectorAll(".bar.sel").forEach(function(b){b.classList.remove("sel");});}' +
+    'function val(v){return v==null?"":String(v);}' +
+    'function edit(id,r){close();shut();var e=ENT[id];if(!e)return;ed=id;sure=false;el("K").textContent="Remove";say("");' +
+    ' document.querySelectorAll(".bar[data-id=\\""+id+"\\"]").forEach(function(b){b.classList.add("sel");});' +
+    ' el("T").textContent=e.ref||"Other work";el("S").textContent=e.kg?Math.round(e.kg).toLocaleString("en-NZ")+" kg":"";' +
+    ' if(![].some.call(el("D").options,function(o){return o.value===e.date;})){var o=document.createElement("option");o.value=e.date;o.textContent=dl(e.date);el("D").insertBefore(o,el("D").firstChild);}' +
+    ' el("D").value=e.date;el("G").value=String(e.team);el("B").value=e.start;el("H").value=val(e.budget);el("E").value=val(e.est);el("A").value=val(e.actual);el("R").value=val(e.rework);' +
+    ' ep.hidden=false;ep.style.left=Math.max(8,Math.min(r.right+8,window.innerWidth-ep.offsetWidth-8))+"px";ep.style.top=Math.max(8,Math.min(r.top,window.innerHeight-ep.offsetHeight-8))+"px";el("D").focus({preventScroll:true});}' +
+    'function call(m,b,then){if(saving)return;saving=true;say("Saving…");fetch("/api/entries/"+ed,{method:m,headers:{"Content-Type":"application/json"},body:b?JSON.stringify(b):undefined})' +
+    ' .then(function(r){return r.json();}).then(function(j){if(j.ok)then(j.result);else{saving=false;say(j.error,true);}}).catch(function(x){saving=false;say(x.message,true);});}' +
+    'ep.addEventListener("submit",function(ev){ev.preventDefault();var e=ENT[ed];var b={work_date:el("D").value,team_id:Number(el("G").value),start:el("B").value,est:el("E").value,actual:el("A").value,rework:el("R").value};' +
+    ' if(el("H").value!==val(e.budget)){if(e.ref)b.hours=el("H").value===""?"0":el("H").value;else b.budget=el("H").value;}' +
+    ' call("PUT",b,function(x){var d=new Date(x.work_date),n=(d.getUTCDay()+6)%7;go({week:new Date(d-n*864e5).toISOString().slice(0,10),day:n,id:x.id});});});' +
+    'el("K").onclick=function(){if(!sure){sure=true;this.textContent="Yes, remove it";return;}call("DELETE",null,function(){sessionStorage.setItem("reoScroll",String(window.scrollY));location.replace("/board?week="+W+"&day="+D);});};' +
+    'el("X").onclick=shut;document.addEventListener("keydown",function(ev){if(ev.key==="Escape")shut();' +
+    ' var b=ev.key==="Enter"&&ev.target.closest&&ev.target.closest(".bar[data-id]");if(b)edit(b.dataset.id,b.getBoundingClientRect());});' +
+    'document.querySelectorAll(".bar[data-id]").forEach(function(b){b.addEventListener("click",function(){edit(b.dataset.id,b.getBoundingClientRect());});});' +
+    // Arriving from "Show me" or a move: point the panel out
+    'var hl=new URLSearchParams(location.search).get("hl");if(hl){var hb=document.querySelectorAll(".bar[data-id=\\""+Number(hl)+"\\"]");hb.forEach(function(b){b.classList.add("hl");});if(hb[0])hb[0].scrollIntoView({block:"center"});history.replaceState(null,"","/board?week="+W+"&day="+D);}' +
     '})();</script>';
 
   const css = '<style>' +
@@ -290,7 +373,7 @@ function renderBoard(plan, day) {
     '.tbody{position:relative;cursor:pointer;background-image:linear-gradient(#ECEEF0 1px,transparent 1px)}' +
     '.brk,.ts.br{background:#F1F2F4}.brk{position:absolute;left:0;right:0}' +
     '.bar{position:absolute;box-sizing:border-box;border:1px solid;border-radius:4px;overflow:hidden;text-decoration:none;text-align:center;font-size:11px;line-height:13px;z-index:1}' +
-    '.bar:hover{filter:brightness(.95)}.bar b{display:block;font-size:12px;font-weight:700;line-height:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bar span{display:block}' +
+    '.bar{cursor:pointer}.bar.sel,.bar.hl{outline:3px solid #253C5A;z-index:2}.bar:hover{filter:brightness(.95)}.bar b{display:block;font-size:12px;font-weight:700;line-height:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bar span{display:block}' +
     '.bar.cont{border-top-style:dashed}.bar .end{position:absolute;left:0;right:0;bottom:1px}' +
     '.tot{box-sizing:border-box;height:26px;line-height:25px;border-top:1px solid #D1D5DB;text-align:center;font-size:13px;font-weight:600}.tot.lab{font-weight:400;color:#4B5563}.times .tot{font-size:11px;font-weight:600;text-align:right;padding-right:8px}.times .tot.lab{font-weight:400}' +
     '.hov,.slotmark{position:absolute;left:3px;right:3px;box-sizing:border-box;border-radius:4px;pointer-events:none}.hov{font-size:11px;line-height:18px;text-align:center;background:#E8EDF3;color:#253C5A}.slotmark{background:rgba(37,60,90,.15);border:1.5px solid #253C5A;z-index:2}' +
@@ -303,9 +386,12 @@ function renderBoard(plan, day) {
     '.qpm{font-size:12px;color:#374151}.qpm.bad{background:#FEE2E2;color:#7F1D1D;border-radius:8px;padding:8px}' +
     '.qpl{max-height:270px;overflow-y:auto;display:flex;flex-direction:column}' +
     '.qpl button{display:grid;grid-template-columns:auto 1fr auto;gap:0 8px;align-items:baseline;text-align:left;font-family:inherit;border:none;border-top:1px solid #E5E7EB;background:#fff;padding:7px 6px;cursor:pointer;color:#1F2328}' +
-    '.qpl button:hover:not(:disabled),.qpl button:focus-visible{background:#EFF4FA}.qpl button:disabled{color:#6B7280;cursor:not-allowed}' +
+    '.qpl button:hover:not(:disabled),.qpl button:focus-visible{background:#EFF4FA}.qpl button.done{color:#6B7280}' +
     '.qpl .r{font-weight:600;font-size:14px}.qpl .j{font-size:12px;color:#4B5563}.qpl .h{font-weight:600;font-size:13px}' +
-    '.qpl .c,.qpl .w{grid-column:1 / -1;font-size:11px;color:#4B5563}.qpl .c.late{color:#B91C1C}.none2{font-size:13px;color:#4B5563;padding:6px}' +
+    '.qpl .c,.qpl .w{grid-column:1 / -1;font-size:11px;color:#4B5563}.qpl .c.late{color:#B91C1C}'+
+    '#ep{width:372px}.epg{display:grid;grid-template-columns:1.15fr 1fr 1.25fr;gap:8px}.epg.four{grid-template-columns:repeat(4,1fr)}.epg label{font-size:12px;color:#374151;display:flex;flex-direction:column;gap:3px;min-width:0}.epg input,.epg select{font-family:inherit;font-size:13px!important;padding:7px 6px!important;border:1px solid #9CA3AF;border-radius:8px;background:#fff;width:100%;box-sizing:border-box;height:36px}' +
+    '.epb{display:flex;justify-content:space-between;gap:8px}.epb button{font-family:inherit;font-size:14px;font-weight:500;border-radius:8px;padding:8px 16px;cursor:pointer;border:1px solid #D1D5DB;background:#fff}.epb .go{background:#253C5A;border-color:#253C5A;color:#fff}.epb .rm{color:#B91C1C}' +
+    '.none2{font-size:13px;color:#4B5563;padding:6px}' +
     '@media print{.top,.print,.bbar form,.days,.qp,.slotmark,.hov,.team.idle,.add{display:none!important}.main{padding:0}body{background:#fff}' +
     '.boardwrap{overflow:visible;border:none}.board{zoom:.9;width:100%;min-width:0}.team{min-width:0!important}@page{size:A3 landscape;margin:8mm}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}' +
     '</style>';

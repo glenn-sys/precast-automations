@@ -42,7 +42,7 @@ function run(q, p) {
   }
   if (has('UPDATE reo_plan_entries SET')) {
     db.entries.filter(function (e) { return e.id === p.id; }).forEach(function (e) {
-      Object.assign(e, { budget_hours: p.b, start_time: p.start, est_hours: p.est, actual_hours: p.act, rework_hours: p.rw, reo_kg: p.kg });
+      Object.assign(e, { budget_hours: p.b, start_time: p.start, est_hours: p.est, actual_hours: p.act, rework_hours: p.rw, reo_kg: p.kg, week_monday: p.w, work_date: p.d, team_id: p.t });
     });
     return out([]);
   }

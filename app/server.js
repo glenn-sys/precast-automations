@@ -15,7 +15,7 @@
 //   GET    /api/search?week=&team=&q=          Production Board panels to pick from
 //   GET    /api/budget?week=&day=&dept=&show=  budget view (same data as /budget; /budget/export gives the Excel file)
 //   POST   /api/entries                        add an entry. With a Ref, the budget is set from the Production Board; hours = a lower share
-//   PUT    /api/entries/:id                    change an entry. hours = a panel's share: down, or up to what's left
+//   PUT    /api/entries/:id                    change or move an entry (work_date, team_id, start). hours = a panel's share: down, or up to what's left
 //   DELETE /api/entries/:id                    remove an entry
 //   PUT    /api/crew                           set the staff (and their labour hours) for one team on one day
 //   POST   /api/board/upload                   refresh the Production Board from an uploaded .xlsx (body = the file)
@@ -579,6 +579,14 @@ function placedText(list, teamNames) {
   }).join(', ');
 }
 
+// The first place a panel is planned, so the Board can jump to it.
+function placedAt(list) {
+  const x = list.filter(function (p) { return p.hrs > 0; })[0] || list[0];
+  if (!x) return null;
+  const day = (new Date(x.date).getUTCDay() + 6) % 7;
+  return { id: x.id, week: addDays(x.date, -day), day: day };
+}
+
 async function getTeamNames() {
   const names = {};
   (await getTeams()).forEach(function (t) { names[t.id] = t.name; });
@@ -596,6 +604,13 @@ function panelHours(asked, left, ref) {
   if (isNaN(n) || r2(n) <= 0) throw new Error('Hours must be a number above 0. To take ' + ref + ' off, remove it.');
   if (r2(n) > left) throw new Error(ref + ' only has ' + Math.max(0, left) + ' hrs left on its Production Board budget, so it can\'t have ' + r2(n) + '.');
   return r2(n);
+}
+
+// Outside these dates a panel wouldn't be counted as placed, so it could be planned twice.
+function checkWindow(ref, b, date) {
+  const from = addDays(b.cast, -PLACED_BEFORE);
+  if (date < from) throw new Error(ref + ' is scheduled to cast ' + castLabel(b.cast) + '. It can be planned from ' + castLabel(from) + '.');
+  if (date > addDays(b.cast, PLACED_AFTER)) throw new Error(ref + ' was scheduled to cast ' + castLabel(b.cast) + ', more than 2 weeks before this day. Check it\'s the right panel.');
 }
 
 // KG is shared the same way as the hours, so a shared cage isn't counted twice. The last share takes what's left.
@@ -648,7 +663,7 @@ async function searchBoard(week, teamId, q) {
     if (!b) return;
     const pl = placedFor(placed, dept, it.key, b, board);
     out.push({ ref: it.ref, job: b.job, cast: b.cast, kg: b.kg, hrs: b.hrs, planned: pl.hrs, left: r2(Math.max(0, b.hrs - pl.hrs)),
-      full: allPlaced(b.hrs, pl), where: placedText(pl.list, teamNames), outside: b.outside });
+      full: allPlaced(b.hrs, pl), where: placedText(pl.list, teamNames), at: placedAt(pl.list), outside: b.outside });
   });
   // Still to plan first, then ones with no hours on the board; already planned ones sink to the bottom
   const rank = function (o) { return o.full ? 2 : (o.hrs > 0 ? 0 : 1); };
@@ -859,9 +874,7 @@ async function addEntry(d, who) {
     const date = addDays(week, day);
     const from = addDays(b.cast, -PLACED_BEFORE);
     const to = addDays(b.cast, PLACED_AFTER);
-    // Outside these dates it wouldn't be counted, so it could be planned twice
-    if (date < from) throw new Error(ref + ' is scheduled to cast ' + castLabel(b.cast) + '. It can be planned from ' + castLabel(from) + '.');
-    if (date > to) throw new Error(ref + ' was scheduled to cast ' + castLabel(b.cast) + ', more than 2 weeks before this day. Check it\'s the right panel.');
+    checkWindow(ref, b, date);
     const pl = placedFor(await getPlacedRange(from, to), dept, key, b, board);
     const left = r2(b.hrs - pl.hrs);
     if (allPlaced(b.hrs, pl)) {
@@ -925,6 +938,31 @@ async function shareHours(before, d, n) {
   if (auto !== null && Math.abs(auto - before.kg) <= 0.05) n.kg = panelKg(b, pl, n.budget);
 }
 
+// Moving an entry: the same hours on another day or team. Returns where it's going (the same place if it isn't moving).
+async function moveTo(before, d) {
+  const date = isBlank(d.work_date) ? before.work_date : String(d.work_date).trim();
+  const teamId = isBlank(d.team_id) ? before.team_id : Number(d.team_id);
+  const week0 = addDays(before.work_date, -before.day);
+  if (date === before.work_date && teamId === before.team_id) return { date: date, teamId: teamId, week: week0 };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(new Date(date).getTime())) throw new Error('Pick a day.');
+  const day = (new Date(date).getUTCDay() + 6) % 7;
+  if (day === 6) throw new Error('Sunday isn\'t on the Board. Pick Monday to Saturday.');
+  if (!(teamId >= 1 && teamId <= 9)) throw new Error('Pick a team.');
+  const week = addDays(date, -day);
+  if (before.ref) {
+    if (deptOf(teamId) !== before.dept) throw new Error('Fixing and Cut & Bend have separate budgets. Remove ' + before.ref + ' here and add it there instead.');
+    if (date !== before.work_date) {
+      const board = await getBoard();
+      const key = refKey(before.ref);
+      const was = boardBudget(board, key, before.dept, week0);
+      const b = boardBudget(board, key, before.dept, week);
+      if (b) checkWindow(before.ref, b, date);
+      if (was && (!b || b.job !== was.job)) throw new Error(before.ref + ' isn\'t on the Production Board for that job near that day, so it can\'t go there.');
+    }
+  }
+  return { date: date, teamId: teamId, week: week };
+}
+
 async function updateEntry(id, d, who) {
   const pool = await getPool();
   const before = await getEntry(pool, id);
@@ -935,6 +973,7 @@ async function updateEntry(id, d, who) {
   const n = cleanNumbers(merged);
   if (before.ref && !isBlank(d.hours)) await shareHours(before, d, n);
   if (!before.ref && n.budget === null) throw new Error('Budget hours are needed.');
+  const to = await moveTo(before, d);
   const tx = new sql.Transaction(pool);
   await tx.begin();
   try {
@@ -946,13 +985,17 @@ async function updateEntry(id, d, who) {
       .input('act', sql.Decimal(8, 2), n.actual)
       .input('rw', sql.Decimal(8, 2), n.rework)
       .input('kg', sql.Decimal(12, 2), n.kg)
+      .input('w', sql.Date, new Date(to.week))
+      .input('d', sql.Date, new Date(to.date))
+      .input('t', sql.Int, to.teamId)
       .query('UPDATE reo_plan_entries SET budget_hours = @b, start_time = @start, est_hours = @est, actual_hours = @act,' +
-        ' rework_hours = @rw, reo_kg = @kg WHERE id = @id');
-    const after = Object.assign({}, before, n);
+        ' rework_hours = @rw, reo_kg = @kg, week_monday = @w, work_date = @d, team_id = @t WHERE id = @id');
+    const after = Object.assign({}, before, n, { work_date: to.date, day: dayDiff(to.date, to.week), team_id: to.teamId, dept: deptOf(to.teamId), week: to.week });
     await writeAudit(tx, who, id, before, after);
     await tx.commit();
     const week = isoDate(addDays(before.work_date, -before.day));
     after.request = await syncAfterSave(week, before.dept, before.ref, who, d.reason, n.budget !== before.budget);
+    if (to.week !== week) after.request = await syncAfterSave(to.week, after.dept, before.ref, who, d.reason, true);
     return after;
   } catch (e) {
     try { await tx.rollback(); } catch (e2) { /* already rolled back */ }
@@ -1298,7 +1341,7 @@ const WHO_SCRIPT =
 
 function page(title, active, body, extraHead) {
   // The Board is the main page; everything else sits under More
-  const links = [['/week', 'Week view'], ['/budget', 'Budget view'], ['/trends', 'Trends'], ['/approve', 'Approvals'], ['/plan', 'Plan form'], ['/status', 'Status'], ['/load', 'Load data']]
+  const links = [['/week', 'Week view'], ['/budget', 'Budget view'], ['/trends', 'Trends'], ['/approve', 'Approvals'], ['/status', 'Status'], ['/load', 'Load data']]
     .filter(function (l) { return APPROVALS_ON || l[0] !== '/approve'; });
   const item = function (l) { return '<a href="' + l[0] + '"' + (l[0] === active ? ' class="on" aria-current="page"' : '') + '>' + l[1] + '</a>'; };
   const here = links.filter(function (l) { return l[0] === active; })[0];
@@ -1731,7 +1774,10 @@ async function boardPage(query) {
       if (first !== undefined && first <= 5) day = first;
     }
   }
-  const out = boardView.renderBoard(plan, day);
+  // The week before too: a long cage can run on from Saturday into Monday
+  const prevWeek = addDays(plan.week, -7);
+  const prev = { entries: await getPlannerWeek(prevWeek), crew: await getCrewWeek(prevWeek) };
+  const out = boardView.renderBoard(plan, day, prev);
   return page('Board', '/board', out.body, out.css);
 }
 
