@@ -163,7 +163,7 @@ function renderBoard(plan, day) {
           let inner = '';
           if (first) inner += '<b>' + esc(e.ref || 'No Ref') + '</b>';
           if (first && h >= 34) inner += '<span>' + fmt(b.hrs) + ' hrs</span>';
-          if (last && !b.trimmed && h >= (first ? 52 : 15)) inner += '<span class="end">' + ends + '</span>';
+          if (last && !b.trimmed && h >= (first ? 52 : 17)) inner += '<span class="end">' + ends + '</span>';
           body += '<a class="bar' + (first ? '' : ' cont') + '" href="' + planLink + '&entry=' + e.id + '" title="' + esc(title) + '"' +
             ' style="left:calc(' + left.toFixed(2) + '% + 3px);width:calc(' + w.toFixed(2) + '% - 6px);top:' + (y(p[0]) + 1) + 'px;height:' + (h - 1) + 'px;' +
             'background:' + lane.fill + ';border-color:' + lane.edge + ';color:' + lane.ink + '">' + inner + '</a>';
@@ -296,7 +296,7 @@ function renderBoard(plan, day) {
     '.qpl .r{font-weight:600;font-size:14px}.qpl .j{font-size:12px;color:#4B5563}.qpl .h{font-weight:600;font-size:13px}' +
     '.qpl .c,.qpl .w{grid-column:1 / -1;font-size:11px;color:#4B5563}.qpl .c.late{color:#B91C1C}.none2{font-size:13px;color:#4B5563;padding:6px}' +
     '@media print{.top,.print,.bbar form,.days,.qp,.slotmark,.hov,.team.idle,.add{display:none!important}.main{padding:0}body{background:#fff}' +
-    '.boardwrap{overflow:visible;border:none}.board{zoom:.68;width:100%}@page{size:A3 landscape;margin:8mm}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}' +
+    '.boardwrap{overflow:visible;border:none}.board{zoom:.92;width:100%;min-width:0}.team{min-width:0!important}@page{size:A3 landscape;margin:8mm}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}' +
     '</style>';
   return { body: body, css: css };
 }
