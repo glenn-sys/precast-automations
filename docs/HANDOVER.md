@@ -1,11 +1,11 @@
 # Handover
 
-Last updated: 16 Dec 2026, 3:10pm.
+Last updated: 16 Dec 2026, 3:25pm.
 
 **For a new chat:** read this, `CLAUDE.md` and `DEMO-RULES.md`, then wait for Glenn's instruction. Don't start any task on your own. The step-by-step plan is `claude/reo-planner-build-plan.md` in the claude.ai Project "Precast" (not in this repo). Paul's brief is `claude/demo-build-handover.md` in the same place.
 
 ## Where things stand
-- **Live: https://precast-reo-demo-gsa9ewerhsb5caen.newzealandnorth-01.azurewebsites.net/** on the live database `reo-demo`. The branch `reo-planner-build` is ahead of `main` (rework fixes, see Next).
+- **Live: https://precast-reo-demo-gsa9ewerhsb5caen.newzealandnorth-01.azurewebsites.net/** on the live database `reo-demo`. `main` and the branch `reo-planner-build` hold the same code.
 - Plan steps 1, 2, 3 and 5 are done and live: locked budget, click to plan, change on the Board, long cages.
 - Approvals are switched off. The Board is stripped back to planning only (Glenn, 16 Dec).
 - Emerson isn't using it yet. Glenn is sending Paul an email and a short user guide; ask Glenn whether it has gone and what Paul said.
@@ -30,7 +30,7 @@ Last updated: 16 Dec 2026, 3:10pm.
 - **Rework never touches the budget.** A rework entry has rework hours and no budget (`isRework`), so it's left out of Planned, what's left on a panel, and the budget checks. Same as the workbook: Budget hours = the Budget columns, Actual hours = labour hours, Diff = Budget - Actual. Rework isn't added or taken off; its time is already inside labour, so it shows up as going over.
 - The workbook holds rework in two places typed separately (the red bars and the Rework table that feeds the Rework Log), and they disagree: 47 hrs against 91 hrs, 12 Oct to 14 Nov.
 - **Bars show each person's hours, like the workbook** (Paul, 16 Dec): a 17 hr panel on a team of 2 reads "8.5 hrs", with "17 total" under it. **Always divided by 2, whoever is on the team** (Glenn, 16 Dec), the same as the workbook. `SPLIT` in `board-view.js`. (On 15 Dec Paul had talked about using the real head count; this replaces it.)
-- Rework isn't split: the workbook draws it at its full hours (`whole` in `LANES`).
+- Rework isn't split: it's total hours, not budgeted per person (Glenn, 16 Dec). `whole` in `LANES`.
 - Carry-over doesn't know about public holidays.
 - Changes save one at a time, so a double click can't add a panel twice. Every change goes to `audit_log`.
 
@@ -60,7 +60,7 @@ Last updated: 16 Dec 2026, 3:10pm.
    - **Rework Log import:** the same import button also reads the workbook's Rework Log tab into `rework_log` (a copy, replaced each time; never wiped if the tab is missing) and gives matching red bars their reason. Check after the first import: 91 hrs, 21 lines, 12 Oct to 9 Nov.
    - Nothing is counted twice: the log counts, not the workbook's red bars. If a panel's rework for a day is added in the app, that's used instead of the log's line. Red bars that never made the log are shown as "not counted".
    - First live import, 16 Dec 3:04pm: 91 hrs, 21 lines, matches the log. Only 1 of 19 old red bars (GE38, 9 Nov) got its panel number; the other 18 (43 hrs, weeks of 12 Oct and 2 Nov, hidden tabs) have none where the reader looks. The branch makes the import report what's typed next to them (`reworkUnnamed` in the import result).
-   - **On the branch, waiting for Glenn's OK:** bars showing each person's hours and rework drawn at full length, that report, a clearer note on the Rework page, and two fixes to the rework box (Enter on a panel no longer tries to save; Save stays on screen).
+   - **Live since 16 Dec, about 3:25pm:** bars showing each person's hours and rework drawn at full length, that report, a clearer note on the Rework page, and two fixes to the rework box (Enter on a panel no longer tries to save; Save stays on screen).
    - For Paul: whether drawing mistakes count against the steel fixer, and whether to total by person (no sign-in, so anyone with the link would see it).
 2. **Staff on the Board** (plan step 4), with "Same as yesterday". Then the old form can go. Until then it still lets someone add hours with no panel number.
 3. **Panel list with "tied on"** (step 6). Fix the Budget and Week views with it: they check one week at a time, so a cage split over two weeks wrongly reads "Under".
