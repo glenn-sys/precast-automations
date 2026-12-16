@@ -308,8 +308,36 @@ async function readReoBoard(buffer) {
   return weeks;
 }
 
+// The "Rework Log" tab: one line per rework (Week, Date, Day, Project, Cast item, Issue, Who, Who (2), Hours).
+// Returns null if the workbook has no such tab or its headings have changed, so an old copy in the app is never wiped by mistake.
+async function readReworkLog(buffer) {
+  const book = await openBook(buffer);
+  const tab = book.sheets.filter(function (s) { return /^rework log$/i.test(String(s.name).trim()); })[0];
+  if (!tab) return null;
+  const rows = await readSheet(book, tab.name, 5000, 9);
+  let head = -1;
+  for (let r = 0; r < 12; r++) {
+    const x = rows[r] || [];
+    if (/^date$/i.test(text(x[1])) && /^cast item$/i.test(text(x[4])) && /^issue$/i.test(text(x[5])) && /^hours$/i.test(text(x[8]))) { head = r; break; }
+  }
+  if (head < 0) return null;
+  const out = [];
+  for (let r = head + 1; r < rows.length; r++) {
+    const x = rows[r] || [];
+    const serial = num(x[1]);
+    if (serial === null || serial < 40000 || serial > 80000) continue;
+    const ref = text(x[4]);
+    const issue = text(x[5]).replace(/^\d+\.\s*/, ''); // a heading picked as the reason: "3. Drawings and specifications"
+    const hours = num(x[8]);
+    if (!ref && !issue && !hours) continue;
+    out.push({ work_date: new Date(EPOCH_MS + Math.floor(serial) * 86400000).toISOString().slice(0, 10), project: text(x[3]), ref: ref, issue: issue,
+      who: [text(x[6]), text(x[7])].filter(Boolean).join(', '), hours: hours === null ? 0 : r4(hours) });
+  }
+  return out;
+}
+
 module.exports = {
   openBook: openBook, readSheet: readSheet, colLetter: colLetter,
   extractProductionBoard: extractProductionBoard, readProductionBoard: readProductionBoard, PB_SHEET: PB_SHEET,
-  extractReoWeek: extractReoWeek, readReoBoard: readReoBoard, weekOfTab: weekOfTab
+  extractReoWeek: extractReoWeek, readReoBoard: readReoBoard, readReworkLog: readReworkLog, weekOfTab: weekOfTab
 };

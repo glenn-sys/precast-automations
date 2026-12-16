@@ -103,7 +103,7 @@ function renderTrends(t, opts) {
     (jobs ? '<div style="overflow-x:auto"><div style="min-width:540px"><div class="jr jh"><span>Job</span><span>Panels</span><span>Actual vs budget</span><span></span><span>Actual vs Emerson</span><span></span></div>' + jobs + '</div></div>'
       : '<p>No jobs with enough panels yet.</p>') + '</section>' +
     '<section class="card2"><h2>Is the Actual being filled in?</h2><p class="sub">Share of panels with an Actual each week.</p><div class="wks" style="' + nCols + '">' + filled + '</div></section>' +
-    '<section class="card2"><h2>Rework hours</h2><p class="sub">' + (rwWeeks ? 'Logged in ' + rwWeeks + ' of the ' + weeks.length + ' weeks: ' + r1(rwTotal) + ' hrs in total.' : 'None logged in these weeks.') + '</p><div class="wks" style="' + nCols + '">' + rework + '</div></section>' +
+    '<section class="card2"><h2>Rework hours</h2><p class="sub">' + (rwWeeks ? 'Logged in ' + rwWeeks + ' of the ' + weeks.length + ' weeks: ' + r1(rwTotal) + ' hrs in total. <a href="/rework">See the reasons</a>' : 'None logged in these weeks.') + '</p><div class="wks" style="' + nCols + '">' + rework + '</div></section>' +
     '</div></div>';
 
   const css = '<style>' + SWITCH_CSS +

@@ -19,7 +19,7 @@ Last updated: 16 Dec 2026, afternoon (rework built, not live).
 - **Long cages** run on from 6:00am the next day, Saturday to Monday. One entry, one budget; only the drawing is split.
 - **Already planned** panels are greyed out; "Show me" jumps to them.
 - Est, Actual and Rework only show for a team that has some that day. No flags or warning colours on the Board.
-- Other pages are under **More**: Week, Budget, Trends, Status, Load data. The old Plan form is at `/plan`; a team's name still opens it to set staff.
+- Other pages are under **More**: Week, Budget, Rework, Trends, Status, Load data. The old Plan form is at `/plan`; a team's name still opens it to set staff.
 
 ## Rules in the code
 - **One panel, one budget, counted across weeks:** from 28 days before the cast date to 14 days after. Planning outside those dates is refused, because it wouldn't be counted.
@@ -36,7 +36,7 @@ Last updated: 16 Dec 2026, afternoon (rework built, not live).
 ## Files (`app/`)
 - `server.js` pages, API and named functions (`addEntry`, `updateEntry`, `moveTo`, `shareHours`, `searchBoard`, `placedFor`).
 - `board-view.js` the Board: drawing (`layLane`, `carriedInto`), the planning box and the edit box (browser code inside strings: mind the quoting).
-- `plan.js` the old Plan form. `trends-view.js` Trends. `board-reader.js` reads the workbooks. `rework-issues.js` the rework reasons. `sharepoint.js` reads the live Production Board. `schema.js` creates missing tables on start.
+- `plan.js` the old Plan form. `trends-view.js` Trends. `board-reader.js` reads the workbooks. `rework-issues.js` the rework reasons. `rework-view.js` the Rework page. `sharepoint.js` reads the live Production Board. `schema.js` creates missing tables on start.
 - Approvals code is still there, switched off. App setting `APPROVALS=on` brings it back, but the budget lock would also need changing before Emerson could ask for more hours.
 
 ## Testing and going live
@@ -45,16 +45,20 @@ Last updated: 16 Dec 2026, afternoon (rework built, not live).
   - `node test/move-and-carry.js` (20 checks)
   - `node test/approvals-off.js` (7 checks)
   - `node test/rework.js` (26 checks)
+  - `node test/rework-log.js` (16 checks)
 - `test/stand-in-db.js` fakes the database in memory, so nothing touches Azure. An unknown query throws: add it there when the code gains a new one.
 - Build on `reo-planner-build`. **Ask Glenn before every push to `main`:** a push that changes `app/` updates the live app (about 1.5 minutes, then 1 to 2 more to restart).
 - Then check it in Glenn's Chrome (Claude's workspace can't reach the app). Use next week, the name "Glenn test", and remove the test entries after.
 - To look at how the workbook does something, open the TEST copy in Viewing mode, not the live one.
 
 ## Next
-1. **Rework: built on `reo-planner-build` 16 Dec, NOT live yet.** Waiting for Glenn's OK to push to `main`. After going live, press "Import from SharePoint now" on `/load` once, so the old rework bars get their panel numbers (it only fills blanks).
+1. **Rework: built on `reo-planner-build` 16 Dec, NOT live yet.** Waiting for Glenn's OK to push to `main`. After going live, press "Import from SharePoint now" on `/load` once, so the old rework bars get their panel numbers (it only fills blanks) and the Rework Log comes in.
    - How it works: click a panel, **Add rework**: hours, start, team, day, Reason (required), Who. It saves as its own red bar, like the workbook. Click a red bar to change or remove it. A Rework total shows under Planned on days that have some.
    - Reasons are in `app/rework-issues.js`, copied from the live workbook's Lists tab (89 reasons, 8 headings; headings can't be picked).
-   - Not built: a Rework page under More (totals by reason and job), and loading the workbook's old Rework Log.
+   - **Rework page** (`/rework`, under More): total, by reason, by job, every entry; last 4 weeks, 3 months, 6 months or all. No totals by person until Paul decides. Trends' rework chart uses the same list.
+   - **Rework Log import:** the same import button also reads the workbook's Rework Log tab into `rework_log` (a copy, replaced each time; never wiped if the tab is missing) and gives matching red bars their reason. Check after the first import: 91 hrs, 21 lines, 12 Oct to 9 Nov.
+   - Nothing is counted twice: the log counts, not the workbook's red bars. If a panel's rework for a day is added in the app, that's used instead of the log's line. Red bars that never made the log are shown as "not counted".
+   - The import's database commands are tested on the stand-in only, so check them on the live app straight after the first run.
    - For Paul: whether drawing mistakes count against the steel fixer, and whether to total by person (no sign-in, so anyone with the link would see it).
 2. **Staff on the Board** (plan step 4), with "Same as yesterday". Then the old form can go. Until then it still lets someone add hours with no panel number.
 3. **Panel list with "tied on"** (step 6). Fix the Budget and Week views with it: they check one week at a time, so a cage split over two weeks wrongly reads "Under".

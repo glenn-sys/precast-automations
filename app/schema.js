@@ -42,7 +42,10 @@ const STEPS = [
     " ref NVARCHAR(100) NOT NULL, ref_key NVARCHAR(100) NOT NULL, board_hours DECIMAL(8,2) NOT NULL, planned_hours DECIMAL(8,2) NOT NULL," +
     " reason NVARCHAR(400) NULL, status NVARCHAR(20) NOT NULL, requested_by NVARCHAR(200) NULL, requested_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()," +
     " updated_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(), decided_by NVARCHAR(200) NULL, decided_at DATETIME2 NULL, decision_note NVARCHAR(400) NULL);" +
-    " CREATE INDEX ix_req_week ON budget_requests (week_monday, dept, ref_key)"]
+    " CREATE INDEX ix_req_week ON budget_requests (week_monday, dept, ref_key)"],
+  // 16 Dec 2026: a copy of the workbook's Rework Log tab, for the Rework page. Replaced whole at each import; nobody edits it in the app.
+  ["rework_log", "CREATE TABLE rework_log (id INT IDENTITY(1,1) PRIMARY KEY, work_date DATE NOT NULL, project NVARCHAR(200) NULL, ref NVARCHAR(100) NULL," +
+    " issue NVARCHAR(200) NULL, who NVARCHAR(400) NULL, hours DECIMAL(8,2) NOT NULL, imported_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME())"]
 ];
 
 // Columns added after the first tables were made (for databases created before then).

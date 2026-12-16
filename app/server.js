@@ -4,6 +4,7 @@
 //   /plan      Plan form: the older way to add and edit entries (the Board links here to edit, as /?week=&day=&team=&entry=)
 //   /board     Board: one day on a 15-minute timeline (teams across, Budget/Est/Actual/Rework lanes, flags)
 //   /trends    Trends (Paul): budget vs actual by week, kg per hour, how each job ran, Actuals filled in, rework
+//   /rework    Rework (Paul): every rework entry, with totals by reason and by job
 //   /week      Week view: whole week, all teams side by side, flags shown
 //   /budget    Budget view (Paul): every panel in a week, planned vs Production Board budget, by job, Export to Excel
 //   /status    Database and Production Board status
@@ -12,6 +13,7 @@
 // API (the screens use these; the AI agent can use the same named functions later):
 //   GET    /api/plan?week=YYYY-MM-DD           week entries + budget checks + staff
 //   GET    /api/trends?weeks=N                 trends (0 = all weeks)
+//   GET    /api/rework?weeks=N                 rework entries and totals (0 = all)
 //   GET    /api/search?week=&team=&q=          Production Board panels to pick from
 //   GET    /api/budget?week=&day=&dept=&show=  budget view (same data as /budget; /budget/export gives the Excel file)
 //   POST   /api/entries                        add an entry. With a Ref, the budget is set from the Production Board; hours = a lower share
@@ -36,6 +38,7 @@ const reader = require('./board-reader');
 const boardView = require('./board-view');
 const trendsView = require('./trends-view');
 const reworkIssues = require('./rework-issues');
+const reworkView = require('./rework-view');
 const { ensureSchema } = require('./schema');
 const sharepoint = require('./sharepoint');
 
@@ -1348,11 +1351,12 @@ async function importReoFromSharePoint(who) {
 
 async function importReoBoard(buffer, who) {
   const weeks = await reader.readReoBoard(buffer);
+  const log = await reader.readReworkLog(buffer);
   const pool = await getPool();
   const have = await pool.request().query('SELECT DISTINCT week_monday FROM reo_plan_entries');
   const haveWeeks = {};
   have.recordset.forEach(function (x) { haveWeeks[isoDate(x.week_monday)] = true; });
-  const result = { weeksAdded: [], weeksSkipped: [], weeksBlank: [], entries: 0, crewNames: 0, reworkNamed: 0 };
+  const result = { weeksAdded: [], weeksSkipped: [], weeksBlank: [], entries: 0, crewNames: 0, reworkNamed: 0, reworkLog: 0 };
   const entries = [];
   const rework = [];
   const crew = [];
@@ -1387,15 +1391,32 @@ async function importReoBoard(buffer, who) {
           ' SELECT @@ROWCOUNT AS n');
       result.entries = r.recordset[0].n;
     }
-    if (rework.length) {
+    for (let i = 0; i < rework.length; i++) {
       const r = await new sql.Request(tx)
-        .input('j', sql.NVarChar(sql.MAX), JSON.stringify(rework))
-        .query('UPDATE e SET ref = s.ref FROM reo_plan_entries e' +
-          " JOIN OPENJSON(@j) WITH (work_date DATE '$.work_date', team_id INT '$.team_id', start_time TIME(0) '$.start_time', rework_hours DECIMAL(8,2) '$.rework_hours', ref NVARCHAR(100) '$.ref') AS s" +
-          ' ON e.work_date = s.work_date AND e.team_id = s.team_id AND e.start_time = s.start_time AND e.rework_hours = s.rework_hours' +
-          " WHERE e.source = 'history' AND e.ref IS NULL AND e.budget_hours IS NULL;" +
-          ' SELECT @@ROWCOUNT AS n');
-      result.reworkNamed = r.recordset[0].n;
+        .input('d', sql.Date, new Date(rework[i].work_date)).input('t', sql.Int, rework[i].team_id).input('start', sql.Time(0), timeValue(rework[i].start_time))
+        .input('rw', sql.Decimal(8, 2), r2(rework[i].rework_hours)).input('ref', sql.NVarChar(100), rework[i].ref)
+        .query("UPDATE reo_plan_entries SET ref = @ref WHERE source = 'history' AND ref IS NULL AND budget_hours IS NULL" +
+          ' AND work_date = @d AND team_id = @t AND start_time = @start AND rework_hours = @rw');
+      result.reworkNamed += r.rowsAffected[0];
+    }
+    if (log && log.length) {
+      await new sql.Request(tx).query('DELETE FROM rework_log');
+      for (let i = 0; i < log.length; i++) {
+        const x = log[i];
+        await new sql.Request(tx)
+          .input('d', sql.Date, new Date(x.work_date)).input('p', sql.NVarChar(200), x.project.slice(0, 200) || null).input('ref', sql.NVarChar(100), x.ref.slice(0, 100) || null)
+          .input('issue', sql.NVarChar(200), x.issue.slice(0, 200) || null).input('names', sql.NVarChar(400), x.who.slice(0, 400) || null).input('h', sql.Decimal(8, 2), x.hours)
+          .query('INSERT INTO rework_log (work_date, project, ref, issue, who, hours) VALUES (@d, @p, @ref, @issue, @names, @h)');
+        // Give the matching red bar on the Board its reason too, unless it already has one
+        if (x.ref && x.issue) {
+          await new sql.Request(tx)
+            .input('d', sql.Date, new Date(x.work_date)).input('ref', sql.NVarChar(100), x.ref.slice(0, 100))
+            .input('issue', sql.NVarChar(120), x.issue.slice(0, 120)).input('names', sql.NVarChar(400), x.who.slice(0, 400) || null)
+            .query("UPDATE reo_plan_entries SET rework_issue = @issue, rework_who = @names WHERE source = 'history' AND rework_hours > 0" +
+              ' AND budget_hours IS NULL AND rework_issue IS NULL AND work_date = @d AND ref = @ref');
+        }
+      }
+      result.reworkLog = log.length;
     }
     if (crewRows.length) {
       const r = await new sql.Request(tx)
@@ -1460,7 +1481,7 @@ const WHO_SCRIPT =
 
 function page(title, active, body, extraHead) {
   // The Board is the main page; everything else sits under More
-  const links = [['/week', 'Week view'], ['/budget', 'Budget view'], ['/trends', 'Trends'], ['/approve', 'Approvals'], ['/status', 'Status'], ['/load', 'Load data']]
+  const links = [['/week', 'Week view'], ['/budget', 'Budget view'], ['/rework', 'Rework'], ['/trends', 'Trends'], ['/approve', 'Approvals'], ['/status', 'Status'], ['/load', 'Load data']]
     .filter(function (l) { return APPROVALS_ON || l[0] !== '/approve'; });
   const item = function (l) { return '<a href="' + l[0] + '"' + (l[0] === active ? ' class="on" aria-current="page"' : '') + '>' + l[1] + '</a>'; };
   const here = links.filter(function (l) { return l[0] === active; })[0];
@@ -1796,6 +1817,85 @@ async function budgetPage(query) {
   return page('Budget view', '/budget', body, css);
 }
 
+// ---------- Rework (Paul's view) ----------
+// Two sources, never counted twice:
+//   - rework added or given a reason on the Board
+//   - the workbook's Rework Log (a copy, from the last import)
+// In the workbook the red bars and the log are typed separately and don't agree. The log is Paul's record, so bars from the
+// workbook only count when they aren't in it but have a reason; the rest are reported as "not counted". Once a panel's rework
+// for a day has been added in the app, the app's entry is used instead of the log's.
+async function getRework(weeksBack) {
+  const pool = await getPool();
+  const bars = (await pool.request().query(
+    'SELECT id, work_date, team_id, ref, rework_hours, rework_issue, rework_who, source FROM reo_plan_entries WHERE rework_hours > 0 ORDER BY work_date, id')).recordset;
+  const log = (await pool.request().query('SELECT work_date, project, ref, issue, who, hours, imported_at FROM rework_log ORDER BY work_date, id')).recordset;
+  const board = await getBoard();
+  const keyOf = function (x) { return isoDate(x.work_date) + '|' + refKey(x.ref); };
+  const inLog = {};
+  const inApp = {};
+  log.forEach(function (x) { if (x.ref) inLog[keyOf(x)] = true; });
+  bars.forEach(function (x) { if (x.source === 'screen' && x.ref) inApp[keyOf(x)] = true; });
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Pacific/Auckland' });
+  const from = weeksBack > 0 ? addDays(today, -7 * weeksBack) : '';
+
+  // Jobs: the workbook says "1171 - Patiki Rd", the Production Board "1171-B". Both start with the same 4 digits.
+  const jobNames = {};
+  log.forEach(function (x) { const m = /^(\d{4})/.exec(x.project || ''); if (m) jobNames[m[1]] = x.project; });
+  function jobOf(x) {
+    if (x.project) return x.project;
+    const casts = board.byRef[refKey(x.ref)] || [];
+    if (!casts.length) return 'Job not known';
+    const d = isoDate(x.work_date);
+    let best = casts[0];
+    casts.forEach(function (c) { if (Math.abs(dayDiff(c.cast, d)) < Math.abs(dayDiff(best.cast, d))) best = c; });
+    if (Math.abs(dayDiff(best.cast, d)) > 60) return 'Job not known'; // probably another job's panel with the same number
+    const m = /^(\d{4})/.exec(best.job);
+    return m ? jobNames[m[1]] || m[1] : best.job;
+  }
+  const rows = [];
+  const unlogged = { hours: 0, count: 0 };
+  function add(x, issue, names, hours, source, id) {
+    const date = isoDate(x.work_date);
+    if (date < from) return;
+    const day = (new Date(date).getUTCDay() + 6) % 7;
+    const heading = reworkIssues.headingOf(issue);
+    rows.push({ date: date, week: addDays(date, -day), day: day, ref: String(x.ref || '').trim(), job: jobOf(x), who: names || '', hours: r2(hours), source: source, entry_id: id || null,
+      heading: heading, reason: !issue ? 'No reason given' : (reworkIssues.isHeading(issue) ? issue + ' (no exact reason)' : issue) });
+  }
+  bars.forEach(function (x) {
+    if (x.source !== 'screen' && x.ref && inLog[keyOf(x)]) return;
+    if (x.source !== 'screen' && !x.rework_issue) {
+      if (isoDate(x.work_date) >= from) { unlogged.hours += Number(x.rework_hours); unlogged.count++; }
+      return;
+    }
+    add(x, x.rework_issue, x.rework_who, Number(x.rework_hours), 'board', x.id);
+  });
+  log.forEach(function (x) { if (!(x.ref && inApp[keyOf(x)])) add(x, x.issue, x.who, Number(x.hours), 'workbook'); });
+  rows.sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : b.hours - a.hours; });
+
+  function totalBy(field) {
+    const t = {};
+    rows.forEach(function (x) {
+      const k = x[field];
+      if (!t[k]) t[k] = { name: k, heading: field === 'reason' ? x.heading : '', hours: 0, count: 0 };
+      t[k].hours = r2(t[k].hours + x.hours); t[k].count++;
+    });
+    return Object.keys(t).map(function (k) { return t[k]; }).sort(function (a, b) { return b.hours - a.hours || b.count - a.count || (a.name < b.name ? -1 : 1); });
+  }
+  let total = 0;
+  rows.forEach(function (x) { total += x.hours; });
+  unlogged.hours = r2(unlogged.hours);
+  return { weeks: weeksBack, total: r2(total), rows: rows, byReason: totalBy('reason'), byJob: totalBy('job'), unlogged: unlogged,
+    logRead: log.length ? nzTime(log[0].imported_at) : '' };
+}
+
+async function reworkPage(query) {
+  const raw = query.get('weeks');
+  const weeks = raw === null ? 26 : Math.max(0, Math.round(Number(raw)) || 0);
+  const out = reworkView.renderRework(await getRework(weeks));
+  return page('Rework', '/rework', out.body, out.css);
+}
+
 // ---------- Trends (Paul's view) ----------
 // Steel fixing teams only. Entries are grouped into panels (one per Ref per team per day), because the workbook
 // often splits one panel over several rows (e.g. Budget on one row, Est on another).
@@ -1830,7 +1930,6 @@ async function getTrends(weeksBack) {
 
   function blank() { return { panels: 0, withActual: 0, budget: 0, actual: 0, est: 0, actualE: 0, kg: 0, kgHrs: 0, rework: 0 }; }
   function add(t, p) {
-    t.rework += p.r;
     if (p.r > 0 && !p.b && !p.e && !p.a && !p.kg) return; // rework on its own isn't another panel waiting for an Actual
     t.panels++;
     if (p.a > 0) t.withActual++;
@@ -1858,6 +1957,8 @@ async function getTrends(weeksBack) {
       }
     }
   });
+  // Rework comes from the same list as the Rework page, so the two always agree
+  (await getRework(0)).rows.forEach(function (x) { if (byWeek[x.week]) { byWeek[x.week].rework += x.hours; totals.rework += x.hours; } });
   let minPanels = 10;
   let jobs = Object.keys(byJob).map(function (k) { return byJob[k]; });
   jobs.forEach(function (j) { j.n = j.panels; });
@@ -2077,13 +2178,13 @@ function loadPage() {
     ' try{var j=await send("/api/board/upload?name="+encodeURIComponent(f.name),f);if(j.ok)show("pbMsg",true,boardMsg(j.result));else show("pbMsg",false,j.error);}catch(e){show("pbMsg",false,e.message);}};' +
     'var sp=document.getElementById("spGo");if(sp)sp.onclick=async function(){document.getElementById("pbMsg").textContent="Reading from SharePoint…";' +
     ' try{var j=await send("/api/board/refresh","");if(j.ok)show("pbMsg",true,boardMsg(j.result));else show("pbMsg",false,j.error);}catch(e){show("pbMsg",false,e.message);}};' +
-    'function reoMsg(r){return "Done: "+r.entries+" entries added from "+r.weeksAdded.length+" weeks"+(r.weeksSkipped.length?" ("+r.weeksSkipped.length+" weeks already in the app, skipped)":"")+", "+r.crewNames+" staff names added."+(r.reworkNamed?" "+r.reworkNamed+" rework bars now show their panel number.":"")+" <a href=/board>Open the Board view</a>";}' +
+    'function reoMsg(r){return "Done: "+r.entries+" entries added from "+r.weeksAdded.length+" weeks"+(r.weeksSkipped.length?" ("+r.weeksSkipped.length+" weeks already in the app, skipped)":"")+", "+r.crewNames+" staff names added."+(r.reworkNamed?" "+r.reworkNamed+" rework bars now show their panel number.":"")+(r.reworkLog?" "+r.reworkLog+" lines read from the Rework Log.":" No Rework Log tab found.")+" <a href=/board>Open the Board view</a>";}' +
     'var rs=document.getElementById("reoSp");if(rs)rs.onclick=async function(){document.getElementById("reoMsg").textContent="Reading the Reo workbook from SharePoint…";' +
     ' try{var j=await send("/api/reo/sharepoint","");if(j.ok)show("reoMsg",true,reoMsg(j.result));else show("reoMsg",false,j.error);}catch(e){show("reoMsg",false,e.message);}};' +
     'document.getElementById("reoGo").onclick=async function(){var f=document.getElementById("reoFile").files[0];if(!f){show("reoMsg",false,"Choose the file first.");return;}' +
     ' document.getElementById("reoMsg").textContent="Reading the workbook…";' +
     ' try{var j=await send("/api/reo/import",f);if(!j.ok){show("reoMsg",false,j.error);return;}var r=j.result;' +
-    '  show("reoMsg",true,"Done: "+r.entries+" entries added from "+r.weeksAdded.length+" weeks"+(r.weeksSkipped.length?" ("+r.weeksSkipped.length+" weeks already in the app, skipped)":"")+", "+r.crewNames+" staff names added. <a href=/board>Open the Board view</a>");' +
+    '  show("reoMsg",true,reoMsg(r));' +
     ' }catch(e){show("reoMsg",false,e.message);}};' +
     '</script>');
 }
@@ -2131,6 +2232,10 @@ const server = http.createServer(async function (req, res) {
     if (url === '/api/entries' && req.method === 'POST') {
       const d = JSON.parse(await readBody(req, 100000));
       sendJson(res, 200, { ok: true, result: await oneAtATime(function () { return addEntry(d, who); }) });
+      return;
+    }
+    if (url === '/api/rework' && req.method === 'GET') {
+      sendJson(res, 200, { ok: true, result: await getRework(Number(query.get('weeks')) || 0) });
       return;
     }
     if (url === '/api/rework' && req.method === 'POST') {
@@ -2235,6 +2340,7 @@ const server = http.createServer(async function (req, res) {
     else if (url === '/week' || url === '/planner') html = await weekPage(query);
     else if (url === '/budget') html = await budgetPage(query);
     else if (url === '/board') html = await boardPage(query);
+    else if (url === '/rework') html = await reworkPage(query);
     else if (url === '/trends') html = await trendsPage(query);
     else if (url === '/status') html = await statusPage();
     else if (url === '/load') html = loadPage();

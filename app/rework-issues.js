@@ -33,4 +33,5 @@ const GROUPS = [
 const ALL = {};
 GROUPS.forEach(function (g) { g.items.forEach(function (i) { ALL[i] = g.name; }); });
 
-module.exports = { GROUPS: GROUPS, isReason: function (s) { return Object.prototype.hasOwnProperty.call(ALL, s); } };
+module.exports = { GROUPS: GROUPS, headingOf: function (s) { return Object.prototype.hasOwnProperty.call(ALL, s) ? ALL[s] : ''; },
+  isHeading: function (s) { return GROUPS.some(function (g) { return g.name === s; }); }, isReason: function (s) { return Object.prototype.hasOwnProperty.call(ALL, s); } };
