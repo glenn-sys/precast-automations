@@ -362,7 +362,7 @@ function renderBoard(plan, day, prev) {
     'tb.addEventListener("click",function(ev){if(ev.target.closest(".bar"))return;' +
     ' shut();var r=tb.getBoundingClientRect();var row=Math.floor((ev.clientY-r.top)/ROW);if(row<0)return;open(tb,START+row*SLOT,ev);});});' +
     'Q.addEventListener("input",find);' +
-    '[Q,E,H].forEach(function(x){x.addEventListener("keydown",function(ev){if(ev.key==="Enter"){if(ready)pick();else want=true;}});});' +
+    '[Q,E,H].forEach(function(x){x.addEventListener("keydown",function(ev){if(ev.key==="Enter"){ev.preventDefault();if(ready)pick();else want=true;}});});' +
     'H.addEventListener("focus",function(){hrs();H.select();});H.addEventListener("blur",hrs);' +
     'H.addEventListener("input",function(){M.textContent="";M.className="qpm";own=H.value!=="";hrs2();});' +
     'L.addEventListener("click",function(ev){var b=ev.target.closest("button[data-i]");if(!b)return;var o=res[Number(b.dataset.i)];if(!o.full||cur.rw)add(o);else if(o.at)go(o.at);});' +
@@ -392,7 +392,7 @@ function renderBoard(plan, day, prev) {
     ' var b=ev.key==="Enter"&&ev.target.closest&&ev.target.closest(".bar[data-id]");if(b)edit(b.dataset.id,b.getBoundingClientRect());});' +
     'document.querySelectorAll(".bar[data-id]").forEach(function(b){b.addEventListener("click",function(){edit(b.dataset.id,b.getBoundingClientRect());});});' +
     // ----- rework: add it to a panel, or change a red bar -----
-    'function rl(i){return document.getElementById("rw"+i);}function rsay(t,bad){rl("M").textContent=t||"";rl("M").className="qpm"+(bad?" bad":"");}' +
+    'function rl(i){return document.getElementById("rw"+i);}function rsay(t,bad){rl("M").textContent=t||"";rl("M").className="qpm"+(bad?" bad":"");if(!rw.hidden)rw.style.top=Math.max(8,Math.min(parseFloat(rw.style.top)||8,window.innerHeight-rw.offsetHeight-8))+"px";}' +
     'function rework(id,fresh){var e=ENT[id],keep=box;shut();box=keep;if(fresh)rf=id;else rid=id;sure=false;rsay("");' +
     ' document.querySelectorAll(".bar[data-id=\\""+id+"\\"]").forEach(function(b){b.classList.add("sel");});' +
     ' rl("T").textContent=(fresh?"Add rework: ":"Rework: ")+(e.ref||"no panel number");rl("K").textContent="Remove";rl("K").hidden=fresh;' +

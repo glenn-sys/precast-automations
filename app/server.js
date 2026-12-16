@@ -1356,7 +1356,7 @@ async function importReoBoard(buffer, who) {
   const have = await pool.request().query('SELECT DISTINCT week_monday FROM reo_plan_entries');
   const haveWeeks = {};
   have.recordset.forEach(function (x) { haveWeeks[isoDate(x.week_monday)] = true; });
-  const result = { weeksAdded: [], weeksSkipped: [], weeksBlank: [], entries: 0, crewNames: 0, reworkNamed: 0, reworkLog: 0 };
+  const result = { weeksAdded: [], weeksSkipped: [], weeksBlank: [], entries: 0, crewNames: 0, reworkNamed: 0, reworkLog: 0, reworkUnnamed: [] };
   const entries = [];
   const rework = [];
   const crew = [];
@@ -1364,6 +1364,7 @@ async function importReoBoard(buffer, who) {
     if (!w.week) return;
     if (w.blank) { result.weeksBlank.push(w.week); return; } // blank template weeks: no entries, and their staff names are only placeholders
     crew.push.apply(crew, w.crew);
+    w.entries.forEach(function (e) { if (e.near) result.reworkUnnamed.push(e.source_cell + ' ' + e.rework_hours + ' hrs: ' + e.near); });
     if (haveWeeks[w.week]) {
       result.weeksSkipped.push(w.week);
       w.entries.forEach(function (e) { if (e.rework_hours && e.ref) rework.push(e); });

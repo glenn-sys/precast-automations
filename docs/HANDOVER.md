@@ -5,7 +5,7 @@ Last updated: 16 Dec 2026, 3:10pm.
 **For a new chat:** read this, `CLAUDE.md` and `DEMO-RULES.md`, then wait for Glenn's instruction. Don't start any task on your own. The step-by-step plan is `claude/reo-planner-build-plan.md` in the claude.ai Project "Precast" (not in this repo). Paul's brief is `claude/demo-build-handover.md` in the same place.
 
 ## Where things stand
-- **Live: https://precast-reo-demo-gsa9ewerhsb5caen.newzealandnorth-01.azurewebsites.net/** on the live database `reo-demo`. `main` and the branch `reo-planner-build` hold the same code.
+- **Live: https://precast-reo-demo-gsa9ewerhsb5caen.newzealandnorth-01.azurewebsites.net/** on the live database `reo-demo`. The branch `reo-planner-build` is one small commit ahead of `main` (rework fixes, see Next).
 - Plan steps 1, 2, 3 and 5 are done and live: locked budget, click to plan, change on the Board, long cages.
 - Approvals are switched off. The Board is stripped back to planning only (Glenn, 16 Dec).
 - Emerson isn't using it yet. Glenn is sending Paul an email and a short user guide; ask Glenn whether it has gone and what Paul said.
@@ -58,7 +58,8 @@ Last updated: 16 Dec 2026, 3:10pm.
    - **Rework page** (`/rework`, under More): total, by reason, by job, every entry; last 4 weeks, 3 months, 6 months or all. No totals by person until Paul decides. Trends' rework chart uses the same list.
    - **Rework Log import:** the same import button also reads the workbook's Rework Log tab into `rework_log` (a copy, replaced each time; never wiped if the tab is missing) and gives matching red bars their reason. Check after the first import: 91 hrs, 21 lines, 12 Oct to 9 Nov.
    - Nothing is counted twice: the log counts, not the workbook's red bars. If a panel's rework for a day is added in the app, that's used instead of the log's line. Red bars that never made the log are shown as "not counted".
-   - The import's database commands are tested on the stand-in only, so check them on the live app straight after the first run.
+   - First live import, 16 Dec 3:04pm: 91 hrs, 21 lines, matches the log. Only 1 of 19 old red bars (GE38, 9 Nov) got its panel number; the other 18 (43 hrs, weeks of 12 Oct and 2 Nov, hidden tabs) have none where the reader looks. The branch makes the import report what's typed next to them (`reworkUnnamed` in the import result).
+   - **On the branch, waiting for Glenn's OK:** that report, a clearer note on the Rework page, and two fixes to the rework box (Enter on a panel no longer tries to save; Save stays on screen).
    - For Paul: whether drawing mistakes count against the steel fixer, and whether to total by person (no sign-in, so anyone with the link would see it).
 2. **Staff on the Board** (plan step 4), with "Same as yesterday". Then the old form can go. Until then it still lets someone add hours with no panel number.
 3. **Panel list with "tied on"** (step 6). Fix the Budget and Week views with it: they check one week at a time, so a cage split over two weeks wrongly reads "Under".

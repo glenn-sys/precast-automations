@@ -40,7 +40,7 @@ function renderRework(r) {
   }
   body += '<p class="foot">Rework isn\'t part of any panel\'s budget. Add it on the <a href="/board">Board</a>: click a panel, then Add rework.' +
     (r.logRead ? ' "Workbook" lines come from the Rework Log tab, last read ' + esc(r.logRead) + '.' : '') +
-    (r.unlogged.count ? ' Not counted here: ' + hrs(r.unlogged.hours) + ' hrs of red bars from the workbook that weren\'t in its Rework Log.' : '') + '</p>';
+    (r.unlogged.count ? ' Not counted here: ' + hrs(r.unlogged.hours) + ' hrs of older red bars on the Board that couldn\'t be matched to a line in the Rework Log.' : '') + '</p>';
   const css = '<style>.tbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}.tbar h1{margin:0;font-size:24px}.rng{display:flex;gap:6px;flex-wrap:wrap}' +
     '.sw{display:inline-flex;align-items:center;border:1px solid #C6C7C9;background:#fff;color:#1F2328;border-radius:999px;padding:7px 14px;font-size:12px;font-weight:500;text-decoration:none;min-height:36px;box-sizing:border-box}.sw.on{background:#253C5A;border-color:#253C5A;color:#fff}' +
     '.tot{font-size:15px;margin:10px 0 16px}.tot b{font-size:24px;font-weight:600;margin-right:4px}' +
