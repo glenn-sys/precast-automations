@@ -1,11 +1,11 @@
 # Handover
 
-Last updated: 16 Dec 2026, afternoon (rework built, not live).
+Last updated: 16 Dec 2026, 3:10pm.
 
 **For a new chat:** read this, `CLAUDE.md` and `DEMO-RULES.md`, then wait for Glenn's instruction. Don't start any task on your own. The step-by-step plan is `claude/reo-planner-build-plan.md` in the claude.ai Project "Precast" (not in this repo). Paul's brief is `claude/demo-build-handover.md` in the same place.
 
 ## Where things stand
-- **Live: https://precast-reo-demo-gsa9ewerhsb5caen.newzealandnorth-01.azurewebsites.net/** on the live database `reo-demo`. The branch `reo-planner-build` is ahead of `main` by the rework feature.
+- **Live: https://precast-reo-demo-gsa9ewerhsb5caen.newzealandnorth-01.azurewebsites.net/** on the live database `reo-demo`. `main` and the branch `reo-planner-build` hold the same code.
 - Plan steps 1, 2, 3 and 5 are done and live: locked budget, click to plan, change on the Board, long cages.
 - Approvals are switched off. The Board is stripped back to planning only (Glenn, 16 Dec).
 - Emerson isn't using it yet. Glenn is sending Paul an email and a short user guide; ask Glenn whether it has gone and what Paul said.
@@ -18,7 +18,7 @@ Last updated: 16 Dec 2026, afternoon (rework built, not live).
 - **Change:** click a bar to move it (day, team, start), set Hours, Est, Actual or Rework, or remove it.
 - **Long cages** run on from 6:00am the next day, Saturday to Monday. One entry, one budget; only the drawing is split.
 - **Already planned** panels are greyed out; "Show me" jumps to them.
-- Est, Actual and Rework only show for a team that has some that day. No flags or warning colours on the Board.
+- **Budget and Rework columns always show for every team**, like the workbook (Glenn, 16 Dec). Click a time in the Rework column, pick the panel, and the rework box opens. Est and Actual only show for a team that has some that day. No flags or warning colours on the Board.
 - Other pages are under **More**: Week, Budget, Rework, Trends, Status, Load data. The old Plan form is at `/plan`; a team's name still opens it to set staff.
 
 ## Rules in the code
@@ -44,7 +44,7 @@ Last updated: 16 Dec 2026, afternoon (rework built, not live).
   - `node test/step1-budget-lock.js` (42 checks)
   - `node test/move-and-carry.js` (20 checks)
   - `node test/approvals-off.js` (7 checks)
-  - `node test/rework.js` (26 checks)
+  - `node test/rework.js` (27 checks)
   - `node test/rework-log.js` (16 checks)
 - `test/stand-in-db.js` fakes the database in memory, so nothing touches Azure. An unknown query throws: add it there when the code gains a new one.
 - Build on `reo-planner-build`. **Ask Glenn before every push to `main`:** a push that changes `app/` updates the live app (about 1.5 minutes, then 1 to 2 more to restart).
@@ -52,8 +52,8 @@ Last updated: 16 Dec 2026, afternoon (rework built, not live).
 - To look at how the workbook does something, open the TEST copy in Viewing mode, not the live one.
 
 ## Next
-1. **Rework: built on `reo-planner-build` 16 Dec, NOT live yet.** Waiting for Glenn's OK to push to `main`. After going live, press "Import from SharePoint now" on `/load` once, so the old rework bars get their panel numbers (it only fills blanks) and the Rework Log comes in.
-   - How it works: click a panel, **Add rework**: hours, start, team, day, Reason (required), Who. It saves as its own red bar, like the workbook. Click a red bar to change or remove it. A Rework total shows under Planned on days that have some.
+1. **Rework: live since 16 Dec, about 3pm (Glenn OK'd it).** To refresh from the workbook, press "Import from SharePoint now" on `/load` once, so the old rework bars get their panel numbers (it only fills blanks) and the Rework Log comes in.
+   - How it works: click a panel, **Add rework**: hours, start, team, day, Reason (required), Who. It saves as its own red bar, like the workbook. Click a red bar to change or remove it. A Rework total always shows under Planned.
    - Reasons are in `app/rework-issues.js`, copied from the live workbook's Lists tab (89 reasons, 8 headings; headings can't be picked).
    - **Rework page** (`/rework`, under More): total, by reason, by job, every entry; last 4 weeks, 3 months, 6 months or all. No totals by person until Paul decides. Trends' rework chart uses the same list.
    - **Rework Log import:** the same import button also reads the workbook's Rework Log tab into `rework_log` (a copy, replaced each time; never wiped if the tab is missing) and gives matching red bars their reason. Check after the first import: 91 hrs, 21 lines, 12 Oct to 9 Nov.

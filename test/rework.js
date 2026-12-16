@@ -43,7 +43,9 @@ async function main() {
   let h = await html('/board?week=' + W + '&day=2');
   ok('red bar shows the panel, reason and who', /title="R1 · Rework 3 hrs[^"]*Bars installed in the wrong position · Ann, Bob"/.test(h), (h.match(/title="[^"]*Rework[^"]*"/g) || []));
   ok('3 + 3 hrs in the Rework total', /class="tot rw">6</.test(h), h.match(/class="tot rw"[^<]*</g));
-  ok('no Rework line on a day with none', !/class="tot rw"/.test(await html('/board?week=' + W + '&day=3')));
+  const empty = await html('/board?week=' + W + '&day=3');
+  ok('every team has a Rework column, even with none that day', (empty.match(/class="rwcol"/g) || []).length === 9 && (empty.match(/>Rework<\/span>/g) || []).length === 9, (empty.match(/class="rwcol"/g) || []).length);
+  ok('and a Rework total line', /class="tot rw"[^>]*>Rework</.test(empty));
   for (const s of h.match(/<script>[\s\S]*?<\/script>/g)) { try { new Function(s.replace(/<\/?script>/g, '')); } catch (e) { ok('page script parses', false, e.message); } }
   ok('Week and Trends still open', /R1/.test(await html('/week?week=' + W)) && /Trends/.test(await html('/trends')));
 
