@@ -9,7 +9,7 @@
 - The build for Precast HQ's move off SharePoint Excel workbooks onto one connected system.
 - Client: Paul (Precast HQ). Builder: Glenn.
 - The end goal: one central database plus one front end (web app) for every department. Excel is kept for reports only.
-- Current phase: **Reo Planner**, built and going live (Emerson from the week of 14 Dec 2026).
+- Current phase: **Reo Planner**, live since 16 Dec 2026 and being shown to Paul. Emerson isn't using it yet.
 
 ## Key documents
 - `docs/current-and-future-state.md`: the plan Paul agreed. Why, costs, security, AI agent.
@@ -31,7 +31,9 @@
 - **CRITICAL: nothing we build may ever write to, edit or save the live workbooks** (Reo Digital Planning Board, Production Board). Apps, scripts and flows only read them. Anything we write goes to our own files or the database.
 - When opening a live workbook in the browser (by Glenn or by Claude in Glenn's Chrome), use **Viewing mode only**. Editing mode autosaves under Glenn's name even if nothing is typed.
 - **No passwords, keys, company data or workbook copies in this repo, ever.** The repo is public on purpose (Paul's choice; don't raise it). Settings live in Azure.
-- Test on the test copies and the test database first. Touch live data only after Paul's OK.
+- Test on the test copies and the stand-in database (`test/`) first. Touch live data only after Paul's OK.
+- **The Board does one job: which team ties which panel, and when** (Glenn, 16 Dec). Keep it uncluttered; don't add to it unless Glenn asks.
+- **Ask Glenn before every push to `main`.** It updates the live app.
 
 ## Paul's three concerns (every choice must answer these)
 - **Creeping cost.** No new subscriptions, no per-user fees. Every new piece must replace a cost or remove an error source.

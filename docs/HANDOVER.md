@@ -1,76 +1,85 @@
 # Handover
 
-Last updated: 15 Dec 2026, 10:00am.
+Last updated: 16 Dec 2026, 2:30pm.
 
-**For a new chat:** read this and `CLAUDE.md`, then `DEMO-RULES.md`, then wait for Glenn's instruction. Don't start any task on your own. The detailed handover is `claude/demo-build-handover.md` in the claude.ai Project "Precast" (not in this repo).
+**For a new chat:** read this, `CLAUDE.md` and `DEMO-RULES.md`, then wait for Glenn's instruction. Don't start any task on your own. The step-by-step plan is `claude/reo-planner-build-plan.md` in the claude.ai Project "Precast" (not in this repo). Paul's brief is `claude/demo-build-handover.md` in the same place.
 
-## Where things stand (14 Dec, evening)
-- **Paul saw the demo on 14 Dec and said go.** The Reo Planner is now **the real thing: the first shipped piece of the system** (Glenn, 14 Dec). Paul wants Emerson using it **before the end of this week**.
-- Paul's asks from the meeting: a visual board like the workbook day tab (built: Board view); budget straight from the Production Board, read only and live (built, waiting on admin approval); stay focused on the Reo Planner until that's working.
-- **Still no sign-in** (Glenn, 14 Dec: not critical, the data isn't commercially sensitive; it waits until after the admin approval). A "Your name" box in the header logs changes under a name instead.
-- Approach and pilot docs: `current-and-future-state.md`, `pilot-build-guide.md`.
+## Where things stand
+- **Live: https://precast-reo-demo-gsa9ewerhsb5caen.newzealandnorth-01.azurewebsites.net/** on the live database `reo-demo`. `main` and the branch `reo-planner-build` hold the same code.
+- Plan steps 1, 2, 3 and 5 are done and live: locked budget, click to plan, change on the Board, long cages.
+- Approvals are switched off. The Board is stripped back to planning only (Glenn, 16 Dec).
+- Emerson isn't using it yet. Glenn is sending Paul an email and a short user guide; ask Glenn whether it has gone and what Paul said.
+- **Open question with Paul:** should Emerson be able to plan beyond the budget? Today it's a hard stop.
 
-## The app (Reo Planner)
-- Live address: https://precast-reo-demo-gsa9ewerhsb5caen.newzealandnorth-01.azurewebsites.net/
-- Code: `app/`. Deploys on push to main (`.github/workflows/deploy-reo-demo.yml`), about a minute and a half.
-  - `server.js` pages, API and named functions; `plan.js` Plan screen; `board-view.js` Board view;
-    `board-reader.js` reads the workbooks (only the tabs needed, low memory); `sharepoint.js` reads the live Production Board; `schema.js` creates missing tables on start.
-- Database: still `reo-demo-test` (header says "Test database"). **Switch to the live database `reo-demo` by setting the app setting `DB_NAME=reo-demo`**; tables are created on start, then load data on `/load`.
-- Screens:
-  - `/` Plan (Emerson): day, team, panel; Budget, Est, Actual, Rework, KG; **Staff card** (who's on the team that day + BioTime labour hours).
-  - **Paul's two views, with a switch between them (15 Dec, Glenn's call):**
-    - `/board` **15-minute board** (concept E): teams across, 6:00am-6:45pm down the left in 15-minute rows (switch to 30 min / 1 hour). Lanes for Budget, Est, Actual (Rework off by default), each bar from its entry's own start time, **hours divided by the people on the team**, ending with hours per person and finish time; orange foot when past 6:45pm; overlaps side by side; smoko and team meeting greyed (bars pause). Flags under each team: week budget check, labour vs Actual, no Actuals, no staff, runs past the day. Empty teams narrow; teams with no staff and no entries hidden. Print for the whiteboard (A3 landscape).
-    - `/trends` **Trends** (concept D), `getTrends`, `/api/trends?weeks=N`: steel fixing only. Actual vs budget and vs Emerson's estimate (only panels with both), kg per hour by week and team, how each job ran (jobs with 10+ panels), share of panels with an Actual, rework. Last 4 / 8 / all weeks. Entries are grouped into panels (Ref + team + day) first. Weeks with no Actuals yet are left out.
-    - Design concepts A-E on the canvas: https://claude.ai/artifact/9Mw68YaUv2FSpjP6NARBxK
-  - `/week`, `/budget` (+ Export to Excel), `/status` (now shows Production Board refreshes and unreadable rows), `/load`.
-- `/load` (no more wipe-everything load):
-  - Production Board: upload a copy, or "Refresh from SharePoint now". Panels matched on cast date + bed row; added, updated, or marked removed. **Reo entries are never touched.**
-  - Reo workbook import: adds weeks not already in the app, plus staff and labour hours for team-days with none. Never overwrites.
-- Rules in one place: `RULES` at the top of `server.js`; breaks in `BREAKS` at the top of `board-view.js`.
-- In the workbook each column (Budget, Est, Actual, Rework) can start at its own time, so one panel can be several entries (e.g. PA19 on 7 Dec). The Board view shows them the same way.
+## What the Board does (`/board`, the front page)
+**Its one job: which team ties which panel, and when. Add nothing else unless Glenn asks.**
+- **Plan:** click a time under a team, type a job number or panel, press Enter. Hours and KG come from the Production Board and can't be typed up.
+- **Share a cage:** lower the Hours field; the next team is offered what's left. KG splits with the hours.
+- **Change:** click a bar to move it (day, team, start), set Hours, Est, Actual or Rework, or remove it.
+- **Long cages** run on from 6:00am the next day, Saturday to Monday. One entry, one budget; only the drawing is split.
+- **Already planned** panels are greyed out; "Show me" jumps to them.
+- Est, Actual and Rework only show for a team that has some that day. No flags or warning colours on the Board.
+- Other pages are under **More**: Week, Budget, Trends, Status, Load data. The old Plan form is at `/plan`; a team's name still opens it to set staff.
 
-## Over-budget approvals (built 15 Dec, Glenn's design for Paul)
-- Paul's problem: Emerson plans hours beyond the Production Board budget. Fix: Emerson plans in the app; budget comes from the live Production Board.
-- Over budget still **saves** (Emerson's workflow doesn't change) but the Ref shows **red, UNAPPROVED** on the Plan screen, Board (bar + banner, also on the printout), Week and Budget views. A request goes to `/approve` automatically; Emerson can add a reason.
-- Paul approves or declines on `/approve` after entering a **4-digit PIN** (Glenn's call, 15 Dec). The PIN is the app setting `APPROVER_PIN` (Glenn sets it in Azure; never in the repo). The device then stays signed in for 90 days. 5 wrong PINs lock PIN entry for 15 minutes. Without the PIN the page is view only. Optional `APPROVER_NAME` (default Paul).
-- A 4-digit PIN is light security; fine while the data isn't sensitive. Move approval to Paul's Microsoft sign-in later.
-- Approved: blue, "Approved over budget", covers up to the hours approved. More hours later: a new request. Declined: stays red until back within budget or a new reason. Back within budget: pending request withdrawn.
-- Table `budget_requests`; named functions `syncBudgetRequest`, `getRequests`, `decideRequest`; every change in `audit_log` (table `budget_requests`). 
-- From the week of 14 Dec (`APPROVALS_FROM`, default 2026-12-14) **every** overspend goes to Paul, planned in the app or in the workbook (Glenn, 15 Dec). Earlier weeks stay as history: red, never asked about. `syncAllRequests` runs after a workbook import, after each Production Board refresh, and 20 s after start-up. Not live for Emerson yet: Glenn is showing Paul first.
-- Email alert to Paul: not built (later).
-- Reo workbook can be imported straight from SharePoint: setting `REO_SHAREPOINT_URL`, button "Import from SharePoint now" on `/load` (read only). Share-link addresses (`/:x:/r/...`) now work too.
+## Rules in the code
+- **One panel, one budget, counted across weeks:** from 28 days before the cast date to 14 days after. Planning outside those dates is refused, because it wouldn't be counted.
+- Fixing (Teams 1 to 8) and Cut & Bend (team 9) have separate budgets. Moving between them is refused.
+- An entry only stores the panel number (Ref), and jobs do reuse Refs. An entry is taken to be for the next cast on or after its day; another job's panel isn't counted. Not covered: two jobs casting the same Ref within a week or two, where the budgets get added together (none found on 16 Dec).
+- A workbook line that's over budget can go down, not up.
+- A panel with 0 hours on the Production Board can go in once, with a budget of 0.
+- No staff set: hours are divided by 2, as the workbook does.
+- Carry-over doesn't know about public holidays.
+- Changes save one at a time, so a double click can't add a panel twice. Every change goes to `audit_log`.
+
+## Files (`app/`)
+- `server.js` pages, API and named functions (`addEntry`, `updateEntry`, `moveTo`, `shareHours`, `searchBoard`, `placedFor`).
+- `board-view.js` the Board: drawing (`layLane`, `carriedInto`), the planning box and the edit box (browser code inside strings: mind the quoting).
+- `plan.js` the old Plan form. `trends-view.js` Trends. `board-reader.js` reads the workbooks. `sharepoint.js` reads the live Production Board. `schema.js` creates missing tables on start.
+- Approvals code is still there, switched off. App setting `APPROVALS=on` brings it back, but the budget lock would also need changing before Emerson could ask for more hours.
+
+## Testing and going live
+- `npm install` in `app/`, then from the repo folder:
+  - `node test/step1-budget-lock.js` (42 checks)
+  - `node test/move-and-carry.js` (20 checks)
+  - `node test/approvals-off.js` (7 checks)
+- `test/stand-in-db.js` fakes the database in memory, so nothing touches Azure. An unknown query throws: add it there when the code gains a new one.
+- Build on `reo-planner-build`. **Ask Glenn before every push to `main`:** a push that changes `app/` updates the live app (about 1.5 minutes, then 1 to 2 more to restart).
+- Then check it in Glenn's Chrome (Claude's workspace can't reach the app). Use next week, the name "Glenn test", and remove the test entries after.
+- To look at how the workbook does something, open the TEST copy in Viewing mode, not the live one.
+
+## Next
+1. **Rework Issue and Who** (Glenn is keen; confirm before starting). In the box that opens on a bar: rename the field "Rework hours"; once filled, show Issue (dropdown) and Who (tick from that team's names). Rework never uses up the budget. Also "Add rework" on a panel already planned, and a Rework page under More with totals by issue and by job.
+   - First: get Paul's issue list. It's the dropdown in the Rework table to the right of each day on the workbook's week tabs (TEST copy).
+   - For Paul: whether drawing mistakes count against the steel fixer, and whether to total by person (no sign-in, so anyone with the link would see it).
+2. **Staff on the Board** (plan step 4), with "Same as yesterday". Then the old form can go. Until then it still lets someone add hours with no panel number.
+3. **Panel list with "tied on"** (step 6). Fix the Budget and Week views with it: they check one week at a time, so a cage split over two weeks wrongly reads "Under".
+4. **Week summary**, budget vs labour (step 7).
+5. **Speed test:** five panels on the Board against five in a test copy of the workbook. Needs a person.
+
+## Watch out for
+- **The app and the workbook aren't linked.** The week of 14 Dec is a one-off copy taken on 15 Dec, and it looks messy. Try things on later weeks.
+- Some entries this week were added in the app by someone trying it out. Leave them unless Glenn says.
+- The team KG total also counts KG lines from the workbook that have no hours, the same as the workbook's own total.
 
 ## SharePoint link (approved 15 Dec)
 - Read only. File: Production Board_2023.xlsx in the PrecastHQLimited site (address in app setting `BOARD_SHAREPOINT_URL`).
 - **Done:** Sites.Read.All (application) added to app registration `precast-reo-demo` (client ID 4052a8f0-f337-4b5c-9210-b59428a6daeb); **Paul approved it 15 Dec** (shows "Granted for Precast HQ Limited").
 - **Live since 15 Dec:** secret `reo-planner-sharepoint` (expires 14/12/2028) in `GRAPH_CLIENT_SECRET`, `BOARD_SOURCE=sharepoint`. `BOARD_SHAREPOINT_URL` must be the `/sites/PrecastHQLimited/_layouts/15/Doc.aspx?...` form (the `/:x:/r/` share link fails).
-- **App now on the live database `reo-demo`** (15 Dec, `DB_NAME=reo-demo`). Production Board loaded (1,307 panels). Reo workbook not imported yet.
+- **App now on the live database `reo-demo`** (15 Dec, `DB_NAME=reo-demo`). Production Board loaded (1,307 panels). Reo workbook imported 15 Dec (one-off copy).
 - It refreshes on start and every 10 minutes, only when the file changed. Read only: never writes to the workbook.
 
 ## Daily budget-check email (Power Automate)
-- Flow "Reo Budget Check – Live", Mon-Sat 4:00pm. Reads both live workbooks (read only), emails Glenn, Paul and Emerson. Subject still starts "TEST:".
-- 14 Dec: first scheduled run didn't start (start time set to exactly 16:00); fixed, run manually OK. **Confirm Tue 15 Dec 4pm run starts on its own.**
-- Once Emerson plans in the app instead of the workbook, this email will be checking the old workbook. Decide then whether to retire it.
-
-## Next
-1. Glenn: import the Reo workbook on `/load` (test database) so staff names and labour hours show on the Board; upload the Production Board copy too.
-2. Client secret → switch SharePoint on → switch to the live database `reo-demo` and load it.
-3. Questions for Paul: can Emerson change the Budget hours (Paul said he can't override them; today he can, so a panel can be split across days)? How should Rework show on the Board (today: its own red bar from the start time)?
-4. Confirm Tue 15 Dec 4pm budget-check email.
+- Flow "Reo Budget Check – Live", Mon-Sat 4:00pm. Reads both live workbooks (read only), emails Glenn, Paul and Emerson.
+- Keep it running while Emerson plans in the workbook. Once he plans only in the app it can be retired (it's in the email Glenn is sending Paul).
 
 ## Still open
-- Staff sign-in (after the approval).
-- Staff colours (Extrastaff / PHQ / Tradestaff) from the workbook aren't shown yet.
+- Staff sign-in. Staff colours by employer from the workbook aren't shown.
 - Production Board job budget table (row 171 down) not mapped.
 - "Precast owns it": move the code to a Precast-owned GitHub account (planned, not done).
 
-## Presentation for Paul (Miro, 14 Dec, presented)
-- Board: https://miro.com/app/board/uXjVEEdUhvE=/ , deck "Precast HQ: from spreadsheets to one connected system" (13 slides).
-
-## Evidence for Paul
-- Paul's own check tab of 30 Nov 2026 found 31 lines to change and 10 not found, of 114: about 1 in 3 wrong.
-
-## Other links
+## Links
+- User guide for Paul (Claude Doc, made-up panels): https://claude.ai/artifact/Dqx5u3QL2hVmWfj8K5jF3q . Update it when rework is built.
+- Presentation (Miro, 14 Dec): https://miro.com/app/board/uXjVEEdUhvE=/
 - Current and future state (Claude Doc): https://claude.ai/artifact/GEcq1xSjQtghQoChamkBbQ
 - Pilot build guide (Claude Doc): https://claude.ai/artifact/Urhnh1G9217JENcnGLtMri
 - The copies in `docs/` were taken on 11 Dec 2026. If they differ, the Claude Docs are newer.

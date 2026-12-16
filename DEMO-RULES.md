@@ -1,6 +1,6 @@
 # Build rules for the Reo Planner: read before any app work
 
-**14 Dec 2026: this is no longer a demo.** Paul said go, and the Reo Planner is the first shipped piece of the real system (Glenn). Emerson is due to start using it this week.
+**14 Dec 2026: this is no longer a demo.** Paul said go, and the Reo Planner is the first shipped piece of the real system (Glenn). It's live; Emerson isn't using it yet (16 Dec).
 
 ## Keep it simple
 - Build what Emerson and Paul need to use it day to day. Nothing more.
