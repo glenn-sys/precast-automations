@@ -1,6 +1,6 @@
 # Handover
 
-Last updated: 17 Dec 2026, 10:15am.
+Last updated: 17 Dec 2026, 10:25am.
 
 **For a new chat:** read this, `CLAUDE.md` and `DEMO-RULES.md`, then wait for Glenn's instruction. Don't start any task on your own. The step-by-step plan is `claude/reo-planner-build-plan.md` in the claude.ai Project "Precast" (not in this repo). Paul's brief is `claude/demo-build-handover.md` in the same place.
 
@@ -56,6 +56,7 @@ Last updated: 17 Dec 2026, 10:15am.
   - `node test/rework-log.js` (18 checks)
   - `node test/follow-workbook.js` (15 checks)
   - `node test/workbook-off.js` (3 checks)
+  - `node test/opens-today.js` (4 checks)
 - `test/stand-in-db.js` fakes the database in memory, so nothing touches Azure. An unknown query throws: add it there when the code gains a new one.
 - Build on `reo-planner-build`. **Ask Glenn before every push to `main`:** a push that changes `app/` updates the live app (about 1.5 minutes, then 1 to 2 more to restart).
 - Then check it in Glenn's Chrome (Claude's workspace can't reach the app). Use next week, the name "Glenn test", and remove the test entries after.
@@ -79,8 +80,10 @@ Last updated: 17 Dec 2026, 10:15am.
 1. Done 17 Dec: extra hours live, `APPROVER_PIN` is set. Glenn's own Chrome is signed in as Paul on `/approve`.
 2. Done 17 Dec, about 9:57am: last read of the workbook (nothing new), then `REO_REFRESH=off` set in Azure (Glenn OK'd). The Production Board link is still on.
 3. Done 17 Dec: the flow "Reo Budget Check – Live" (4pm email) is turned off in Power Automate. Turn it back on there if needed.
-4. **Waiting for Glenn's OK:** clear Sat 12, Mon 14, Tue 15, Wed 16 and Thu 17 Dec (56 lines) so Emerson can put them in himself as training. The staff stay. Every removed line is kept in `audit_log`, and the workbook still has all but the 6 planned in the app.
-5. **Built on the branch, not live:** with `REO_REFRESH=off`, "Load data" loses its Reo workbook button and upload, and an import is refused (`test/workbook-off.js`). Put it live before step 4, or one press would bring the cleared lines back.
+4. Done 17 Dec, about 10:13am: the 56 entries on Sat 12 and Mon 14 to Thu 17 Dec were removed from the app (Glenn OK'd), for Emerson to put in as training. The staff stayed. Logged in `audit_log` as "Glenn (training reset)". The workbook wasn't touched.
+5. Live 17 Dec: with `REO_REFRESH=off`, "Load data" has no Reo workbook button or upload, and an import is refused (`test/workbook-off.js`).
+   - **They're still using the workbook** while Emerson trains (Glenn, 17 Dec), so the app and the workbook will differ until he switches.
+   - **Built on the branch, not live:** the app opens on today's week. Before, it opened on the latest week with entries, which is last week now this week is empty.
 6. Done: two guides, one for Emerson and one for Paul (see Links).
 
 ## Watch out for
