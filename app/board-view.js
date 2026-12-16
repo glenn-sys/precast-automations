@@ -1,7 +1,9 @@
 // Board: one day on a 15-minute timeline, like the Reo Digital Planning Board day tab.
 // Time runs down the left; each team is a column with its staff. Each bar starts at its entry's start time and is the
 // hours divided by the people on the team (Paul, 14 Dec). Bars pause over smoko and the team meeting.
-// Click an empty time to plan a panel there; click a bar to open it.
+// Click an empty time to plan a panel there; click a bar to open it, or to add rework to it. Rework is its own red bar with a reason.
+
+const reworkIssues = require('./rework-issues');
 
 const DAY_START = 6 * 60;       // 6:00am
 const DAY_END = 18 * 60 + 45;   // 6:45pm, the last row on the workbook day tab
@@ -158,6 +160,7 @@ function renderBoard(plan, day, prev) {
       return l.k === 'b' || (carryBy[t.id][l.k] || []).length || dayEntries.some(function (e) { return e.team_id === t.id && Number(e[l.field]) > 0; });
     });
   });
+  const anyRework = dayEntries.some(function (e) { return Number(e.rework) > 0; });
   const named = plan.teams.some(function (t) { return lanesBy[t.id].length > 1; }); // lane names only when there's more than Budget
 
   let breaks = '';
@@ -182,7 +185,8 @@ function renderBoard(plan, day, prev) {
     let body = breaks;
     let planned = 0;
     let kg = 0;
-    list.forEach(function (e) { planned += Number(e.budget) || 0; kg += Number(e.kg) || 0; });
+    let rework = 0;
+    list.forEach(function (e) { planned += Number(e.budget) || 0; kg += Number(e.kg) || 0; rework += Number(e.rework) || 0; });
     // Back-to-back panels alternate light and dark, like the workbook. A panel keeps its shade across Budget, Est, Actual and Rework.
     const shade = {};
     const keyOf = function (e) { return e.ref ? e.ref.toUpperCase() : '#' + e.id; };
@@ -199,11 +203,15 @@ function renderBoard(plan, day, prev) {
         const left = li * laneW + b.col * w;
         const over = b.end > DAY_END + RUNS_ON;
         any = true;
-        shownEntries[e.id] = { ref: e.ref, date: e.work_date, team: e.team_id, start: e.start, budget: e.budget, est: e.est, actual: e.actual, rework: e.rework, kg: e.kg };
+        const isRw = e.budget === null && Number(e.rework) > 0;
+        const was = shownEntries[e.id];
+        shownEntries[e.id] = { ref: e.ref, date: e.work_date, team: e.team_id, start: e.start, budget: e.budget, est: e.est, actual: e.actual, rework: e.rework, kg: e.kg,
+          rw: isRw, issue: e.rework_issue || '', who: e.rework_who || '', end: was ? was.end : Math.min(Math.ceil(b.end / slot) * slot, DAY_END - slot) };
         const vis = b.pieces.filter(function (p) { return p[0] < DAY_END; }).map(function (p) { return [p[0], Math.min(p[1], DAY_END)]; });
-        const name = e.ref || 'Other work'; // hours with no panel number
+        const name = e.ref || (isRw ? 'Rework' : 'Other work'); // hours with no panel number
         const title = name + (b.carried ? ' (continued from the day before)' : '') + (lane.k === 'b' && e.kg ? ' · ' + fmtKg(e.kg) + ' kg' : '') + ' · ' + lane.name + ' ' + fmt(b.hrs) + ' hrs' + (people > 1 ? ' ÷ ' + people + ' = ' + b.each + ' hrs each' : '') +
-          ' · ' + clock(b.start) + ' to ' + clock(b.end) + (b.guessed ? ' (no start time: placed after the previous one)' : '');
+          ' · ' + clock(b.start) + ' to ' + clock(b.end) + (b.guessed ? ' (no start time: placed after the previous one)' : '') +
+          (lane.k === 'r' && e.rework_issue ? ' · ' + e.rework_issue : '') + (lane.k === 'r' && e.rework_who ? ' · ' + e.rework_who : '');
         const ends = over ? 'continues ' + DAY_NAMES[day === 5 ? 0 : day + 1] : clock(b.end);
         vis.forEach(function (p, k) {
           const first = k === 0; const last = k === vis.length - 1;
@@ -231,7 +239,7 @@ function renderBoard(plan, day, prev) {
       '<span' + (names ? '' : ' class="add"') + '>' + esc(names || '+ staff') + '</span></a>' +
       (named ? '<div class="lanes">' + laneHead + '</div>' : '') +
       '<div class="tbody" data-team="' + t.id + '" data-name="' + esc(t.name) + '" style="height:' + height + 'px;background-size:100% ' + (rowPx * 4) + 'px">' + body + '</div>' +
-      '<div class="tot">' + (planned ? fmt(planned) : '') + '</div><div class="tot lab">' + (labour ? fmt(labour) : '') + '</div>' +
+      '<div class="tot">' + (planned ? fmt(planned) : '') + '</div>' + (anyRework ? '<div class="tot rw">' + (rework ? fmt(rework) : '') + '</div>' : '') + '<div class="tot lab">' + (labour ? fmt(labour) : '') + '</div>' +
       '<div class="tot lab">' + (kg ? fmtKg(kg) : '') + '</div></section>';
   });
 
@@ -245,6 +253,16 @@ function renderBoard(plan, day, prev) {
   });
   let teamOpts = '';
   plan.teams.forEach(function (t) { teamOpts += '<option value="' + t.id + '">' + esc(t.name) + '</option>'; });
+
+  let reasonOpts = '';
+  reworkIssues.GROUPS.forEach(function (g) {
+    reasonOpts += '<optgroup label="' + esc(g.name) + '">' + g.items.map(function (i) { return '<option>' + esc(i) + '</option>'; }).join('') + '</optgroup>';
+  });
+  // Names to tick: everyone on a team this week, people on this day first
+  const staff = [];
+  (plan.crew || []).slice().sort(function (a, b) { return (a.day === day ? 0 : 1) - (b.day === day ? 0 : 1) || a.team_id - b.team_id; }).forEach(function (c) {
+    c.members.forEach(function (m) { if (!staff.some(function (s) { return s.n === m.name; })) staff.push({ n: m.name, t: c.day === day ? c.team_id : 0 }); });
+  });
 
   let days = '';
   for (let d = 0; d < 6; d++) {
@@ -267,7 +285,7 @@ function renderBoard(plan, day, prev) {
     '<button class="print" onclick="window.print()">Print</button></div>' +
     '<div class="boardwrap"><div class="board">' +
     '<div class="times"><div class="thead"></div>' + (named ? '<div class="lanes"><span>&nbsp;</span></div>' : '') +
-    '<div style="height:' + height + 'px">' + times + '</div><div class="tot">Planned</div><div class="tot lab">Labour</div><div class="tot lab">KG</div></div>' +
+    '<div style="height:' + height + 'px">' + times + '</div><div class="tot">Planned</div>' + (anyRework ? '<div class="tot rw" title="Not part of Planned: rework never uses the budget. The time is already inside Labour.">Rework</div>' : '') + '<div class="tot lab">Labour</div><div class="tot lab">KG</div></div>' +
     cols + '</div></div>' +
     // Quick plan: click a slot, type a job number or panel, pick it. The server sets the budget; it can't be typed.
     '<div id="qp" class="qp" hidden role="dialog" aria-label="Plan a panel">' +
@@ -282,9 +300,17 @@ function renderBoard(plan, day, prev) {
     '<div class="qph"><b id="epT"></b><button type="button" id="epX" aria-label="Close">×</button></div><div id="epS" class="qphn"></div>' +
     '<div class="epg"><label>Day<select id="epD">' + dayOpts + '</select></label><label>Team<select id="epG">' + teamOpts + '</select></label><label>Start<input id="epB" type="time" step="900"></label></div>' +
     '<div class="epg four"><label>Hours<input id="epH" type="number" step="0.01" min="0" inputmode="decimal"></label><label>Est<input id="epE" type="number" step="0.01" min="0" inputmode="decimal"></label>' +
-    '<label>Actual<input id="epA" type="number" step="0.01" min="0" inputmode="decimal"></label><label>Rework<input id="epR" type="number" step="0.01" min="0" inputmode="decimal"></label></div>' +
+    '<label>Actual<input id="epA" type="number" step="0.01" min="0" inputmode="decimal"></label><label id="epRL">Rework<input id="epR" type="number" step="0.01" min="0" inputmode="decimal"></label></div>' +
     '<div id="epM" class="qpm" role="status"></div>' +
-    '<div class="epb"><button type="submit" class="go">Save</button><button type="button" id="epK" class="rm">Remove</button></div></form>' +
+    '<div class="epb"><button type="submit" class="go">Save</button><button type="button" id="epW">Add rework</button><button type="button" id="epK" class="rm">Remove</button></div></form>' +
+    // Rework: its own bar, with a reason and who. Opens from "Add rework" on a panel, or by clicking a red bar.
+    '<form id="rw" class="qp" hidden role="dialog" aria-label="Rework" autocomplete="off">' +
+    '<div class="qph"><b id="rwT"></b><button type="button" id="rwX" aria-label="Close">×</button></div>' +
+    '<div class="epg"><label>Rework hours<input id="rwH" type="number" step="0.01" min="0" inputmode="decimal"></label><label>Start<input id="rwB" type="time" step="900"></label><label>Team<select id="rwG">' + teamOpts + '</select></label></div>' +
+    '<div class="epg one"><label>Day<input id="rwD" type="date"></label><label>Reason<select id="rwI"><option value="">Pick a reason</option>' + reasonOpts + '</select></label></div>' +
+    '<fieldset id="rwN"><legend>Who</legend><div id="rwP"></div></fieldset>' +
+    '<div class="qphn">Doesn\'t use any of the panel\'s budget.</div><div id="rwM" class="qpm" role="status"></div>' +
+    '<div class="epb"><button type="submit" class="go">Save</button><button type="button" id="rwK" class="rm">Remove</button></div></form>' +
     '<script>(function(){var W=' + JSON.stringify(week) + ',D=' + day + ',SLOT=' + slot + ',ROW=' + rowPx + ',START=' + DAY_START + ',DATE=' + JSON.stringify(date) + ';' +
     'var pop=document.getElementById("qp"),Q=document.getElementById("qpQ"),E=document.getElementById("qpE"),H=document.getElementById("qpH"),HN=document.getElementById("qpHn"),L=document.getElementById("qpL"),M=document.getElementById("qpM"),cur=null,mark=null,tm=null,res=[],ready=false,want=false,busy=false,own=false;' +
     'var DN=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];' +
@@ -336,25 +362,45 @@ function renderBoard(plan, day, prev) {
     'var sy=sessionStorage.getItem("reoScroll");if(sy){sessionStorage.removeItem("reoScroll");window.scrollTo(0,Number(sy));}' +
     // ----- change, move or remove -----
     'var ENT=' + JSON.stringify(shownEntries).replace(/</g, '\\u003c') + ';' +
-    'var ep=document.getElementById("ep"),ed=null,sure=false,saving=false;function el(i){return document.getElementById("ep"+i);}' +
+    'var STAFF=' + JSON.stringify(staff).replace(/</g, '\\u003c') + ';' +
+    'var ep=document.getElementById("ep"),rw=document.getElementById("rw"),rf=null,rid=null,box=null,ed=null,sure=false,saving=false;function el(i){return document.getElementById("ep"+i);}' +
     'function say(t,bad){el("M").textContent=t||"";el("M").className="qpm"+(bad?" bad":"");}' +
-    'function shut(){ep.hidden=true;ed=null;document.querySelectorAll(".bar.sel").forEach(function(b){b.classList.remove("sel");});}' +
+    'function shut(){ep.hidden=true;rw.hidden=true;ed=null;rf=null;rid=null;document.querySelectorAll(".bar.sel").forEach(function(b){b.classList.remove("sel");});}' +
     'function val(v){return v==null?"":String(v);}' +
-    'function edit(id,r){close();shut();var e=ENT[id];if(!e)return;ed=id;sure=false;el("K").textContent="Remove";say("");' +
+    'function place(f,r){f.hidden=false;f.style.left=Math.max(8,Math.min(r.right+8,window.innerWidth-f.offsetWidth-8))+"px";f.style.top=Math.max(8,Math.min(r.top,window.innerHeight-f.offsetHeight-8))+"px";}' +
+    'function edit(id,r){close();shut();var e=ENT[id];if(!e)return;box=r;if(e.rw){rework(id,false);return;}ed=id;el("W").hidden=!e.ref;el("RL").hidden=!e.rework;sure=false;el("K").textContent="Remove";say("");' +
     ' document.querySelectorAll(".bar[data-id=\\""+id+"\\"]").forEach(function(b){b.classList.add("sel");});' +
     ' el("T").textContent=e.ref||"Other work";el("S").textContent=e.kg?Math.round(e.kg).toLocaleString("en-NZ")+" kg":"";' +
     ' if(![].some.call(el("D").options,function(o){return o.value===e.date;})){var o=document.createElement("option");o.value=e.date;o.textContent=dl(e.date);el("D").insertBefore(o,el("D").firstChild);}' +
     ' el("D").value=e.date;el("G").value=String(e.team);el("B").value=e.start;el("H").value=val(e.budget);el("E").value=val(e.est);el("A").value=val(e.actual);el("R").value=val(e.rework);' +
-    ' ep.hidden=false;ep.style.left=Math.max(8,Math.min(r.right+8,window.innerWidth-ep.offsetWidth-8))+"px";ep.style.top=Math.max(8,Math.min(r.top,window.innerHeight-ep.offsetHeight-8))+"px";el("D").focus({preventScroll:true});}' +
+    ' place(ep,r);el("D").focus({preventScroll:true});}' +
     'function call(m,b,then){if(saving)return;saving=true;say("Saving…");fetch("/api/entries/"+ed,{method:m,headers:{"Content-Type":"application/json"},body:b?JSON.stringify(b):undefined})' +
     ' .then(function(r){return r.json();}).then(function(j){if(j.ok)then(j.result);else{saving=false;say(j.error,true);}}).catch(function(x){saving=false;say(x.message,true);});}' +
-    'ep.addEventListener("submit",function(ev){ev.preventDefault();var e=ENT[ed];var b={work_date:el("D").value,team_id:Number(el("G").value),start:el("B").value,est:el("E").value,actual:el("A").value,rework:el("R").value};' +
+    'ep.addEventListener("submit",function(ev){ev.preventDefault();var e=ENT[ed];var b={work_date:el("D").value,team_id:Number(el("G").value),start:el("B").value,est:el("E").value,actual:el("A").value};if(e.rework)b.rework=el("R").value;' +
     ' if(el("H").value!==val(e.budget)){if(e.ref)b.hours=el("H").value===""?"0":el("H").value;else b.budget=el("H").value;}' +
     ' call("PUT",b,function(x){var d=new Date(x.work_date),n=(d.getUTCDay()+6)%7;go({week:new Date(d-n*864e5).toISOString().slice(0,10),day:n,id:x.id});});});' +
     'el("K").onclick=function(){if(!sure){sure=true;this.textContent="Yes, remove it";return;}call("DELETE",null,function(){sessionStorage.setItem("reoScroll",String(window.scrollY));location.replace("/board?week="+W+"&day="+D);});};' +
     'el("X").onclick=shut;document.addEventListener("keydown",function(ev){if(ev.key==="Escape")shut();' +
     ' var b=ev.key==="Enter"&&ev.target.closest&&ev.target.closest(".bar[data-id]");if(b)edit(b.dataset.id,b.getBoundingClientRect());});' +
     'document.querySelectorAll(".bar[data-id]").forEach(function(b){b.addEventListener("click",function(){edit(b.dataset.id,b.getBoundingClientRect());});});' +
+    // ----- rework: add it to a panel, or change a red bar -----
+    'function rl(i){return document.getElementById("rw"+i);}function rsay(t,bad){rl("M").textContent=t||"";rl("M").className="qpm"+(bad?" bad":"");}' +
+    'function rework(id,fresh){var e=ENT[id],keep=box;shut();box=keep;if(fresh)rf=id;else rid=id;sure=false;rsay("");' +
+    ' document.querySelectorAll(".bar[data-id=\\""+id+"\\"]").forEach(function(b){b.classList.add("sel");});' +
+    ' rl("T").textContent=(fresh?"Add rework: ":"Rework: ")+(e.ref||"no panel number");rl("K").textContent="Remove";rl("K").hidden=fresh;' +
+    ' rl("H").value=fresh?"":val(e.rework);rl("B").value=fresh?hm(e.end):e.start;rl("G").value=String(e.team);rl("D").value=fresh?DATE:e.date;' +
+    ' var sel=rl("I"),iss=fresh?"":e.issue;sel.value=iss;if(iss&&sel.value!==iss){var o=document.createElement("option");o.textContent=iss;sel.appendChild(o);sel.value=iss;}' +
+    ' var on=fresh||!e.who?[]:e.who.split(", "),ns=STAFF.filter(function(s){return s.t===e.team;}).concat(STAFF.filter(function(s){return s.t!==e.team;})).map(function(s){return s.n;});' +
+    ' on.forEach(function(n){if(ns.indexOf(n)<0)ns.unshift(n);});rl("N").hidden=!ns.length;' +
+    ' rl("P").innerHTML=ns.map(function(n){return "<label><input type=checkbox value=\\""+es(n)+"\\""+(on.indexOf(n)>=0?" checked":"")+"><span>"+es(n)+"</span></label>";}).join("");' +
+    ' place(rw,box);rl("H").focus({preventScroll:true});}' +
+    'function rcall(m,u,b,then){if(saving)return;saving=true;rsay("Saving…");fetch(u,{method:m,headers:{"Content-Type":"application/json"},body:b?JSON.stringify(b):undefined})' +
+    ' .then(function(r){return r.json();}).then(function(j){if(j.ok)then(j.result);else{saving=false;rsay(j.error,true);}}).catch(function(x){saving=false;rsay(x.message,true);});}' +
+    'el("W").onclick=function(){rework(ed,true);};rl("X").onclick=shut;' +
+    'rw.addEventListener("submit",function(ev){ev.preventDefault();var b={work_date:rl("D").value,team_id:Number(rl("G").value),start:rl("B").value,issue:rl("I").value,' +
+    ' who:[].map.call(rl("P").querySelectorAll("input:checked"),function(c){return c.value;})};if(rf)b.entry_id=Number(rf),b.hours=rl("H").value;else b.rework=rl("H").value;' +
+    ' rcall(rf?"POST":"PUT",rf?"/api/rework":"/api/entries/"+rid,b,function(x){var d=new Date(x.work_date),n=(d.getUTCDay()+6)%7;go({week:new Date(d-n*864e5).toISOString().slice(0,10),day:n,id:x.id});});});' +
+    'rl("K").onclick=function(){if(!sure){sure=true;this.textContent="Yes, remove it";return;}rcall("DELETE","/api/entries/"+rid,null,function(){sessionStorage.setItem("reoScroll",String(window.scrollY));location.replace("/board?week="+W+"&day="+D);});};' +
     // Arriving from "Show me" or a move: point the panel out
     'var hl=new URLSearchParams(location.search).get("hl");if(hl){var hb=document.querySelectorAll(".bar[data-id=\\""+Number(hl)+"\\"]");hb.forEach(function(b){b.classList.add("hl");});if(hb[0])hb[0].scrollIntoView({block:"center"});history.replaceState(null,"","/board?week="+W+"&day="+D);}' +
     '})();</script>';
@@ -389,7 +435,9 @@ function renderBoard(plan, day, prev) {
     '.qpl button:hover:not(:disabled),.qpl button:focus-visible{background:#EFF4FA}.qpl button.done{color:#6B7280}' +
     '.qpl .r{font-weight:600;font-size:14px}.qpl .j{font-size:12px;color:#4B5563}.qpl .h{font-weight:600;font-size:13px}' +
     '.qpl .c,.qpl .w{grid-column:1 / -1;font-size:11px;color:#4B5563}.qpl .c.late{color:#B91C1C}'+
-    '#ep{width:372px}.epg{display:grid;grid-template-columns:1.15fr 1fr 1.25fr;gap:8px}.epg.four{grid-template-columns:repeat(4,1fr)}.epg label{font-size:12px;color:#374151;display:flex;flex-direction:column;gap:3px;min-width:0}.epg input,.epg select{font-family:inherit;font-size:13px!important;padding:7px 6px!important;border:1px solid #9CA3AF;border-radius:8px;background:#fff;width:100%;box-sizing:border-box;height:36px}' +
+    '.tot.rw{font-weight:600;color:#B91C1C}#ep,#rw{width:372px}#rwN{border:none;margin:0;padding:0}#rwN legend{font-size:12px;color:#374151;padding:0 0 4px}#rwP{display:flex;flex-wrap:wrap;gap:6px;max-height:104px;overflow-y:auto}' +
+    '#rwP label{cursor:pointer}#rwP input{position:absolute;opacity:0;width:1px;height:1px;padding:0}#rwP span{display:block;font-size:13px;padding:5px 10px;border:1px solid #9CA3AF;border-radius:999px}#rwP input:checked+span{background:#253C5A;border-color:#253C5A;color:#fff}#rwP input:focus-visible+span{outline:2px solid #253C5A;outline-offset:2px}' +
+    '.epg{display:grid;grid-template-columns:1.15fr 1fr 1.25fr;gap:8px}.epg.four{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:1fr}.epg.one{grid-template-columns:1fr 1.6fr}.epg [hidden],.epb [hidden],#rw [hidden]{display:none!important}.epg label{font-size:12px;color:#374151;display:flex;flex-direction:column;gap:3px;min-width:0}.epg input,.epg select{font-family:inherit;font-size:13px!important;padding:7px 6px!important;border:1px solid #9CA3AF;border-radius:8px;background:#fff;width:100%;box-sizing:border-box;height:36px}' +
     '.epb{display:flex;justify-content:space-between;gap:8px}.epb button{font-family:inherit;font-size:14px;font-weight:500;border-radius:8px;padding:8px 16px;cursor:pointer;border:1px solid #D1D5DB;background:#fff}.epb .go{background:#253C5A;border-color:#253C5A;color:#fff}.epb .rm{color:#B91C1C}' +
     '.none2{font-size:13px;color:#4B5563;padding:6px}' +
     '@media print{.top,.print,.bbar form,.days,.qp,.slotmark,.hov,.team.idle,.add{display:none!important}.main{padding:0}body{background:#fff}' +

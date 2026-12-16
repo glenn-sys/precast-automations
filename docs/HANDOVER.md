@@ -1,11 +1,11 @@
 # Handover
 
-Last updated: 16 Dec 2026, 2:30pm.
+Last updated: 16 Dec 2026, afternoon (rework built, not live).
 
 **For a new chat:** read this, `CLAUDE.md` and `DEMO-RULES.md`, then wait for Glenn's instruction. Don't start any task on your own. The step-by-step plan is `claude/reo-planner-build-plan.md` in the claude.ai Project "Precast" (not in this repo). Paul's brief is `claude/demo-build-handover.md` in the same place.
 
 ## Where things stand
-- **Live: https://precast-reo-demo-gsa9ewerhsb5caen.newzealandnorth-01.azurewebsites.net/** on the live database `reo-demo`. `main` and the branch `reo-planner-build` hold the same code.
+- **Live: https://precast-reo-demo-gsa9ewerhsb5caen.newzealandnorth-01.azurewebsites.net/** on the live database `reo-demo`. The branch `reo-planner-build` is ahead of `main` by the rework feature.
 - Plan steps 1, 2, 3 and 5 are done and live: locked budget, click to plan, change on the Board, long cages.
 - Approvals are switched off. The Board is stripped back to planning only (Glenn, 16 Dec).
 - Emerson isn't using it yet. Glenn is sending Paul an email and a short user guide; ask Glenn whether it has gone and what Paul said.
@@ -27,6 +27,8 @@ Last updated: 16 Dec 2026, 2:30pm.
 - An entry only stores the panel number (Ref), and jobs do reuse Refs. An entry is taken to be for the next cast on or after its day; another job's panel isn't counted. Not covered: two jobs casting the same Ref within a week or two, where the budgets get added together (none found on 16 Dec).
 - A workbook line that's over budget can go down, not up.
 - A panel with 0 hours on the Production Board can go in once, with a budget of 0.
+- **Rework never touches the budget.** A rework entry has rework hours and no budget (`isRework`), so it's left out of Planned, what's left on a panel, and the budget checks. Same as the workbook: Budget hours = the Budget columns, Actual hours = labour hours, Diff = Budget - Actual. Rework isn't added or taken off; its time is already inside labour, so it shows up as going over.
+- The workbook holds rework in two places typed separately (the red bars and the Rework table that feeds the Rework Log), and they disagree: 47 hrs against 91 hrs, 12 Oct to 14 Nov.
 - No staff set: hours are divided by 2, as the workbook does.
 - Carry-over doesn't know about public holidays.
 - Changes save one at a time, so a double click can't add a panel twice. Every change goes to `audit_log`.
@@ -34,7 +36,7 @@ Last updated: 16 Dec 2026, 2:30pm.
 ## Files (`app/`)
 - `server.js` pages, API and named functions (`addEntry`, `updateEntry`, `moveTo`, `shareHours`, `searchBoard`, `placedFor`).
 - `board-view.js` the Board: drawing (`layLane`, `carriedInto`), the planning box and the edit box (browser code inside strings: mind the quoting).
-- `plan.js` the old Plan form. `trends-view.js` Trends. `board-reader.js` reads the workbooks. `sharepoint.js` reads the live Production Board. `schema.js` creates missing tables on start.
+- `plan.js` the old Plan form. `trends-view.js` Trends. `board-reader.js` reads the workbooks. `rework-issues.js` the rework reasons. `sharepoint.js` reads the live Production Board. `schema.js` creates missing tables on start.
 - Approvals code is still there, switched off. App setting `APPROVALS=on` brings it back, but the budget lock would also need changing before Emerson could ask for more hours.
 
 ## Testing and going live
@@ -42,14 +44,17 @@ Last updated: 16 Dec 2026, 2:30pm.
   - `node test/step1-budget-lock.js` (42 checks)
   - `node test/move-and-carry.js` (20 checks)
   - `node test/approvals-off.js` (7 checks)
+  - `node test/rework.js` (26 checks)
 - `test/stand-in-db.js` fakes the database in memory, so nothing touches Azure. An unknown query throws: add it there when the code gains a new one.
 - Build on `reo-planner-build`. **Ask Glenn before every push to `main`:** a push that changes `app/` updates the live app (about 1.5 minutes, then 1 to 2 more to restart).
 - Then check it in Glenn's Chrome (Claude's workspace can't reach the app). Use next week, the name "Glenn test", and remove the test entries after.
 - To look at how the workbook does something, open the TEST copy in Viewing mode, not the live one.
 
 ## Next
-1. **Rework Issue and Who** (Glenn is keen; confirm before starting). In the box that opens on a bar: rename the field "Rework hours"; once filled, show Issue (dropdown) and Who (tick from that team's names). Rework never uses up the budget. Also "Add rework" on a panel already planned, and a Rework page under More with totals by issue and by job.
-   - First: get Paul's issue list. It's the dropdown in the Rework table to the right of each day on the workbook's week tabs (TEST copy).
+1. **Rework: built on `reo-planner-build` 16 Dec, NOT live yet.** Waiting for Glenn's OK to push to `main`. After going live, press "Import from SharePoint now" on `/load` once, so the old rework bars get their panel numbers (it only fills blanks).
+   - How it works: click a panel, **Add rework**: hours, start, team, day, Reason (required), Who. It saves as its own red bar, like the workbook. Click a red bar to change or remove it. A Rework total shows under Planned on days that have some.
+   - Reasons are in `app/rework-issues.js`, copied from the live workbook's Lists tab (89 reasons, 8 headings; headings can't be picked).
+   - Not built: a Rework page under More (totals by reason and job), and loading the workbook's old Rework Log.
    - For Paul: whether drawing mistakes count against the steel fixer, and whether to total by person (no sign-in, so anyone with the link would see it).
 2. **Staff on the Board** (plan step 4), with "Same as yesterday". Then the old form can go. Until then it still lets someone add hours with no panel number.
 3. **Panel list with "tied on"** (step 6). Fix the Budget and Week views with it: they check one week at a time, so a cage split over two weeks wrongly reads "Under".

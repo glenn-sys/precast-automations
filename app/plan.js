@@ -184,14 +184,14 @@
       f('budget', 'Budget hrs' + (v.locked ? ' (from the board)' : ''), 'number', v.budget, ' step="0.01" min="0" inputmode="decimal"' + (v.locked ? ' readonly style="background:#F3F4F6;color:#4B5563"' : '')) +
       f('est', 'Est hrs', 'number', v.est, ' step="0.01" min="0" inputmode="decimal"') +
       f('actual', 'Actual hrs', 'number', v.actual, ' step="0.01" min="0" inputmode="decimal"') +
-      f('rework', 'Rework hrs', 'number', v.rework, ' step="0.01" min="0" inputmode="decimal"') +
+      (v.rework ? f('rework', 'Rework hrs', 'number', v.rework, ' step="0.01" min="0" inputmode="decimal"') : '') + // new rework goes in on the Board, with its reason
       f('kg', 'KG', 'number', v.kg, ' step="0.01" min="0" inputmode="decimal"') +
       '</div>';
   }
 
   function readFields(prefix) {
     var o = {};
-    ['start', 'budget', 'est', 'actual', 'rework', 'kg'].forEach(function (k) { o[k] = $(prefix + k).value; });
+    ['start', 'budget', 'est', 'actual', 'rework', 'kg'].forEach(function (k) { if ($(prefix + k)) o[k] = $(prefix + k).value; });
     var why = $(prefix + 'reason');
     if (why && why.value.trim()) o.reason = why.value.trim();
     return o;

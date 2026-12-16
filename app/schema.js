@@ -51,7 +51,10 @@ const COLUMNS = [
   ["reo_plan_entries", "est_hours", "DECIMAL(8,2) NULL"],
   ["reo_plan_entries", "actual_hours", "DECIMAL(8,2) NULL"],
   ["reo_plan_entries", "rework_hours", "DECIMAL(8,2) NULL"],
-  ["reo_plan_entries", "reo_kg", "DECIMAL(12,2) NULL"]
+  ["reo_plan_entries", "reo_kg", "DECIMAL(12,2) NULL"],
+  // 16 Dec 2026: why a panel was reworked (a reason from rework-issues.js) and who, names separated by commas
+  ["reo_plan_entries", "rework_issue", "NVARCHAR(120) NULL"],
+  ["reo_plan_entries", "rework_who", "NVARCHAR(400) NULL"]
 ];
 
 async function ensureSchema(pool) {

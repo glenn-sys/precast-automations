@@ -16,7 +16,7 @@ function reset(items) {
 // Puts an entry straight in, the way a workbook import does.
 function seedEntry(e) {
   const row = Object.assign({ id: db.nextEntry++, start_time: null, budget_hours: null, est_hours: null, actual_hours: null, rework_hours: null,
-    reo_kg: null, source: 'history', created_by: 'import' }, e, { week_monday: new Date(e.week_monday), work_date: new Date(e.work_date) });
+    reo_kg: null, rework_issue: null, rework_who: null, source: 'history', created_by: 'import' }, e, { week_monday: new Date(e.week_monday), work_date: new Date(e.work_date) });
   db.entries.push(row);
   return row.id;
 }
@@ -40,17 +40,21 @@ function run(q, p) {
     db.entries.push(row);
     return out([{ id: row.id }]);
   }
+  if (has('INSERT INTO reo_plan_entries (week_monday, work_date, team_id, ref, start_time, rework_hours')) {
+    return out([{ id: seedEntry({ week_monday: p.w, work_date: p.d, team_id: p.t, ref: p.ref, start_time: p.start, rework_hours: p.rw, rework_issue: p.issue, rework_who: p.names, source: 'screen', created_by: p.who }) }]);
+  }
   if (has('UPDATE reo_plan_entries SET')) {
     db.entries.filter(function (e) { return e.id === p.id; }).forEach(function (e) {
-      Object.assign(e, { budget_hours: p.b, start_time: p.start, est_hours: p.est, actual_hours: p.act, rework_hours: p.rw, reo_kg: p.kg, week_monday: p.w, work_date: p.d, team_id: p.t });
+      Object.assign(e, { budget_hours: p.b, start_time: p.start, est_hours: p.est, actual_hours: p.act, rework_hours: p.rw, reo_kg: p.kg, week_monday: p.w, work_date: p.d, team_id: p.t, rework_issue: p.issue, rework_who: p.names });
     });
     return out([]);
   }
   if (has('DELETE FROM reo_plan_entries')) { db.entries = db.entries.filter(function (e) { return e.id !== p.id; }); return out([]); }
   if (has('FROM reo_plan_entries WHERE ref IS NOT NULL')) {
-    return out(db.entries.filter(function (e) { return e.ref !== null && t(e.work_date) >= t(p.f) && t(e.work_date) <= t(p.t); })
+    return out(db.entries.filter(function (e) { return e.ref !== null && t(e.work_date) >= t(p.f) && t(e.work_date) <= t(p.t) && (e.budget_hours !== null || !(Number(e.rework_hours) > 0)); })
       .sort(function (a, b) { return t(a.work_date) - t(b.work_date) || a.id - b.id; }));
   }
+  if (has('FROM reo_plan_entries WHERE team_id BETWEEN 1 AND 8')) return out(db.entries.filter(function (e) { return e.team_id <= 8; }));
   if (has('FROM reo_plan_entries WHERE week_monday = @w')) {
     return out(db.entries.filter(function (e) { return t(e.week_monday) === t(p.w); })
       .sort(function (a, b) { return t(a.work_date) - t(b.work_date) || a.team_id - b.team_id || (a.start_time || 0) - (b.start_time || 0) || a.id - b.id; }));

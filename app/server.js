@@ -15,6 +15,7 @@
 //   GET    /api/search?week=&team=&q=          Production Board panels to pick from
 //   GET    /api/budget?week=&day=&dept=&show=  budget view (same data as /budget; /budget/export gives the Excel file)
 //   POST   /api/entries                        add an entry. With a Ref, the budget is set from the Production Board; hours = a lower share
+//   POST   /api/rework                         add rework to a panel: entry_id (or ref), work_date, team_id, start, hours, issue, who[]. Never uses the budget
 //   PUT    /api/entries/:id                    change or move an entry (work_date, team_id, start). hours = a panel's share: down, or up to what's left
 //   DELETE /api/entries/:id                    remove an entry
 //   PUT    /api/crew                           set the staff (and their labour hours) for one team on one day
@@ -34,6 +35,7 @@ const sql = require('mssql');
 const reader = require('./board-reader');
 const boardView = require('./board-view');
 const trendsView = require('./trends-view');
+const reworkIssues = require('./rework-issues');
 const { ensureSchema } = require('./schema');
 const sharepoint = require('./sharepoint');
 
@@ -251,8 +253,15 @@ function entryOut(e, week) {
     actual: e.actual_hours === null ? null : r2(e.actual_hours),
     rework: e.rework_hours === null ? null : r2(e.rework_hours),
     kg: e.reo_kg === null ? null : r2(e.reo_kg),
+    rework_issue: e.rework_issue || '', rework_who: e.rework_who || '',
     source: e.source, created_by: e.created_by || ''
   };
+}
+
+// A rework bar: rework hours with no budget of their own. Like the workbook, it sits on its own day, team and time, and
+// never counts as planned or uses up the panel's budget.
+function isRework(e) {
+  return e.budget === null && Number(e.rework) > 0;
 }
 
 async function getPlannerWeek(week) {
@@ -260,7 +269,7 @@ async function getPlannerWeek(week) {
   const r = await pool.request()
     .input('w', sql.Date, new Date(week))
     .query('SELECT id, work_date, team_id, ref, start_time, budget_hours, est_hours, actual_hours, rework_hours, reo_kg,' +
-      ' source, created_by FROM reo_plan_entries WHERE week_monday = @w ORDER BY work_date, team_id, start_time, id');
+      ' rework_issue, rework_who, source, created_by FROM reo_plan_entries WHERE week_monday = @w ORDER BY work_date, team_id, start_time, id');
   return r.recordset.map(function (e) { return entryOut(e, week); });
 }
 
@@ -278,6 +287,7 @@ async function checkWeek(week, entries) {
   const groups = {};
   const order = [];
   entries.forEach(function (e) {
+    if (isRework(e)) return; // nothing to check against the budget
     const gk = checkKeyFor(e);
     if (!groups[gk]) { groups[gk] = { key: gk, dept: e.dept, ref: e.ref, planned: 0, where: [], screen: false }; order.push(gk); }
     groups[gk].planned += Number(e.budget) || 0;
@@ -530,7 +540,7 @@ async function getPlan(week) {
   const teams = await getTeams();
   const entries = week ? await getPlannerWeek(week) : [];
   const check = week ? await checkWeek(week, entries) : { checks: {}, counts: {} };
-  entries.forEach(function (e) { e.check = checkKeyFor(e); });
+  entries.forEach(function (e) { e.check = isRework(e) ? 'REWORK' : checkKeyFor(e); });
   const crew = week ? await getCrewWeek(week) : [];
   return { week: week, weeks: weeks, teams: teams, entries: entries, crew: crew, checks: check.checks, counts: check.counts, rules: RULES };
 }
@@ -543,7 +553,8 @@ const PLACED_AFTER = 14;
 async function getPlacedRange(from, to) {
   const pool = await getPool();
   const r = await pool.request().input('f', sql.Date, new Date(from)).input('t', sql.Date, new Date(to))
-    .query('SELECT id, work_date, team_id, ref, budget_hours, reo_kg FROM reo_plan_entries WHERE ref IS NOT NULL AND work_date >= @f AND work_date <= @t ORDER BY work_date, id');
+    .query('SELECT id, work_date, team_id, ref, budget_hours, reo_kg FROM reo_plan_entries WHERE ref IS NOT NULL AND work_date >= @f AND work_date <= @t' +
+      ' AND (budget_hours IS NOT NULL OR ISNULL(rework_hours, 0) = 0) ORDER BY work_date, id');
   const by = {};
   r.recordset.forEach(function (x) {
     const k = deptOf(x.team_id) + '|' + refKey(x.ref);
@@ -846,7 +857,7 @@ function cleanNumbers(d) {
 async function getEntry(pool, id) {
   const r = await pool.request().input('id', sql.Int, id).query(
     'SELECT id, week_monday, work_date, team_id, ref, start_time, budget_hours, est_hours, actual_hours, rework_hours, reo_kg,' +
-    ' source, created_by FROM reo_plan_entries WHERE id = @id');
+    ' rework_issue, rework_who, source, created_by FROM reo_plan_entries WHERE id = @id');
   if (r.recordset.length === 0) return null;
   const e = r.recordset[0];
   return entryOut(e, isoDate(e.week_monday));
@@ -917,6 +928,88 @@ async function addEntry(d, who) {
   }
 }
 
+function cleanReason(v, was) {
+  const s = String(v || '').trim();
+  if (!s) throw new Error('Pick the reason for the rework.');
+  if (s !== was && !reworkIssues.isReason(s)) throw new Error('Pick the reason from the list.');
+  return s;
+}
+
+function cleanWho(v) {
+  const list = Array.isArray(v) ? v : String(v || '').split(',');
+  const out = [];
+  list.forEach(function (n) {
+    const s = String(n || '').replace(/,/g, ' ').trim().slice(0, 40);
+    if (s && out.indexOf(s) < 0) out.push(s);
+  });
+  return out.slice(0, 8).join(', ');
+}
+
+function reworkHours(v) {
+  const n = Number(v);
+  if (isBlank(v) || isNaN(n) || r2(n) <= 0) throw new Error('Rework hours must be a number above 0.');
+  if (n > 200) throw new Error('That\'s a lot of rework hours. Check the number.');
+  return r2(n);
+}
+
+// Where rework goes: any day but Sunday, any team. No cast-date limits, because it doesn't touch the budget.
+// near: the panel's day (or cast day), so a mistyped year can't put it years away.
+function reworkPlace(date, teamId, near) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(new Date(date).getTime())) throw new Error('Pick a day.');
+  const day = (new Date(date).getUTCDay() + 6) % 7;
+  if (day === 6) throw new Error('Sunday isn\'t on the Board. Pick Monday to Saturday.');
+  if (Math.abs(dayDiff(date, near)) > 180) throw new Error('That day is a long way from the panel\'s. Check the date.');
+  if (!(teamId >= 1 && teamId <= 9)) throw new Error('Pick a team.');
+  return { date: date, teamId: teamId, week: addDays(date, -day), day: day };
+}
+
+// Named function: add rework to a panel. It's its own red bar (own day, team and start time), with a reason and who.
+async function addRework(d, who) {
+  const pool = await getPool();
+  let ref = String(d.ref || '').trim();
+  let near = '';
+  if (!isBlank(d.entry_id)) {
+    const from = await getEntry(pool, Number(d.entry_id));
+    if (!from) throw new Error('That panel is no longer on the Board.');
+    ref = from.ref;
+    near = from.work_date;
+  } else if (ref) {
+    const casts = (await getBoard()).byRef[refKey(ref)];
+    if (!casts) throw new Error(ref + ' is not on the Production Board.');
+    near = casts[casts.length - 1].cast;
+  }
+  if (!ref) throw new Error('Rework needs a panel number.');
+  const at = reworkPlace(String(d.work_date || '').trim(), Number(d.team_id), near);
+  const n = cleanNumbers({ start: d.start });
+  const hours = reworkHours(d.hours);
+  const issue = cleanReason(d.issue);
+  const names = cleanWho(d.who);
+  const tx = new sql.Transaction(pool);
+  await tx.begin();
+  try {
+    const r = await new sql.Request(tx)
+      .input('w', sql.Date, new Date(at.week))
+      .input('d', sql.Date, new Date(at.date))
+      .input('t', sql.Int, at.teamId)
+      .input('ref', sql.NVarChar(100), ref)
+      .input('start', sql.Time(0), timeValue(n.start))
+      .input('rw', sql.Decimal(8, 2), hours)
+      .input('issue', sql.NVarChar(120), issue)
+      .input('names', sql.NVarChar(400), names || null)
+      .input('who', sql.NVarChar(200), who)
+      .query('INSERT INTO reo_plan_entries (week_monday, work_date, team_id, ref, start_time, rework_hours, rework_issue, rework_who, source, created_by)' +
+        " OUTPUT INSERTED.id VALUES (@w, @d, @t, @ref, @start, @rw, @issue, @names, 'screen', @who)");
+    const after = { id: r.recordset[0].id, week: at.week, day: at.day, work_date: at.date, team_id: at.teamId, ref: ref, start: n.start,
+      budget: null, rework: hours, rework_issue: issue, rework_who: names };
+    await writeAudit(tx, who, after.id, null, after);
+    await tx.commit();
+    return after;
+  } catch (e) {
+    try { await tx.rollback(); } catch (e2) { /* already rolled back */ }
+    throw e;
+  }
+}
+
 // Sharing a cage: a panel's hours can go down, or up only as far as what's left on its budget.
 async function shareHours(before, d, n) {
   const week = addDays(before.work_date, -before.day);
@@ -949,6 +1042,7 @@ async function moveTo(before, d) {
   if (day === 6) throw new Error('Sunday isn\'t on the Board. Pick Monday to Saturday.');
   if (!(teamId >= 1 && teamId <= 9)) throw new Error('Pick a team.');
   const week = addDays(date, -day);
+  if (isRework(before)) return reworkPlace(date, teamId, before.work_date);
   if (before.ref) {
     if (deptOf(teamId) !== before.dept) throw new Error('Fixing and Cut & Bend have separate budgets. Remove ' + before.ref + ' here and add it there instead.');
     if (date !== before.work_date) {
@@ -969,10 +1063,17 @@ async function updateEntry(id, d, who) {
   if (!before) throw new Error('That entry no longer exists.');
   const merged = {};
   ['start', 'budget', 'est', 'actual', 'rework', 'kg'].forEach(function (k) { merged[k] = d[k] === undefined ? before[k] : d[k]; });
-  if (before.ref) merged.budget = before.budget; // a panel's budget comes from the Production Board and can't be typed
+  const rework = isRework(before);
+  if (before.ref || rework) merged.budget = before.budget; // a panel's budget comes from the Production Board and can't be typed
   const n = cleanNumbers(merged);
-  if (before.ref && !isBlank(d.hours)) await shareHours(before, d, n);
-  if (!before.ref && n.budget === null) throw new Error('Budget hours are needed.');
+  n.rework_issue = before.rework_issue;
+  n.rework_who = before.rework_who;
+  if (rework) {
+    n.rework = reworkHours(merged.rework);
+    if (d.issue !== undefined) n.rework_issue = cleanReason(d.issue, before.rework_issue);
+    if (d.who !== undefined) n.rework_who = cleanWho(d.who);
+  } else if (before.ref && !isBlank(d.hours)) await shareHours(before, d, n);
+  if (!before.ref && !rework && n.budget === null) throw new Error('Budget hours are needed.');
   const to = await moveTo(before, d);
   const tx = new sql.Transaction(pool);
   await tx.begin();
@@ -988,8 +1089,11 @@ async function updateEntry(id, d, who) {
       .input('w', sql.Date, new Date(to.week))
       .input('d', sql.Date, new Date(to.date))
       .input('t', sql.Int, to.teamId)
+      .input('issue', sql.NVarChar(120), n.rework_issue || null)
+      .input('names', sql.NVarChar(400), n.rework_who || null)
       .query('UPDATE reo_plan_entries SET budget_hours = @b, start_time = @start, est_hours = @est, actual_hours = @act,' +
-        ' rework_hours = @rw, reo_kg = @kg, week_monday = @w, work_date = @d, team_id = @t WHERE id = @id');
+        ' rework_hours = @rw, reo_kg = @kg, week_monday = @w, work_date = @d, team_id = @t,' +
+        ' rework_issue = @issue, rework_who = @names WHERE id = @id');
     const after = Object.assign({}, before, n, { work_date: to.date, day: dayDiff(to.date, to.week), team_id: to.teamId, dept: deptOf(to.teamId), week: to.week });
     await writeAudit(tx, who, id, before, after);
     await tx.commit();
@@ -1230,7 +1334,7 @@ async function setCrew(d, who) {
 
 // ---------- import from the Reo Digital Planning Board (adds only: never replaces anything already in the app) ----------
 // Weeks already in the app are skipped, so entries made on the Plan screen are never overwritten.
-// Staff are added only for team-days that have none yet.
+// Staff are added only for team-days that have none yet. Rework imported before 16 Dec came in without its panel number; that blank is filled in.
 // Named function: import history and staff straight from the live Reo workbook in SharePoint (read only; never writes to it).
 async function importReoFromSharePoint(who) {
   const url = process.env.REO_SHAREPOINT_URL;
@@ -1248,14 +1352,19 @@ async function importReoBoard(buffer, who) {
   const have = await pool.request().query('SELECT DISTINCT week_monday FROM reo_plan_entries');
   const haveWeeks = {};
   have.recordset.forEach(function (x) { haveWeeks[isoDate(x.week_monday)] = true; });
-  const result = { weeksAdded: [], weeksSkipped: [], weeksBlank: [], entries: 0, crewNames: 0 };
+  const result = { weeksAdded: [], weeksSkipped: [], weeksBlank: [], entries: 0, crewNames: 0, reworkNamed: 0 };
   const entries = [];
+  const rework = [];
   const crew = [];
   weeks.forEach(function (w) {
     if (!w.week) return;
     if (w.blank) { result.weeksBlank.push(w.week); return; } // blank template weeks: no entries, and their staff names are only placeholders
     crew.push.apply(crew, w.crew);
-    if (haveWeeks[w.week]) { result.weeksSkipped.push(w.week); return; }
+    if (haveWeeks[w.week]) {
+      result.weeksSkipped.push(w.week);
+      w.entries.forEach(function (e) { if (e.rework_hours && e.ref) rework.push(e); });
+      return;
+    }
     result.weeksAdded.push(w.week);
     w.entries.forEach(function (e) { entries.push(e); });
   });
@@ -1277,6 +1386,16 @@ async function importReoBoard(buffer, who) {
           " est_hours DECIMAL(8,2) '$.est_hours', actual_hours DECIMAL(8,2) '$.actual_hours', rework_hours DECIMAL(8,2) '$.rework_hours', reo_kg DECIMAL(12,2) '$.reo_kg');" +
           ' SELECT @@ROWCOUNT AS n');
       result.entries = r.recordset[0].n;
+    }
+    if (rework.length) {
+      const r = await new sql.Request(tx)
+        .input('j', sql.NVarChar(sql.MAX), JSON.stringify(rework))
+        .query('UPDATE e SET ref = s.ref FROM reo_plan_entries e' +
+          " JOIN OPENJSON(@j) WITH (work_date DATE '$.work_date', team_id INT '$.team_id', start_time TIME(0) '$.start_time', rework_hours DECIMAL(8,2) '$.rework_hours', ref NVARCHAR(100) '$.ref') AS s" +
+          ' ON e.work_date = s.work_date AND e.team_id = s.team_id AND e.start_time = s.start_time AND e.rework_hours = s.rework_hours' +
+          " WHERE e.source = 'history' AND e.ref IS NULL AND e.budget_hours IS NULL;" +
+          ' SELECT @@ROWCOUNT AS n');
+      result.reworkNamed = r.recordset[0].n;
     }
     if (crewRows.length) {
       const r = await new sql.Request(tx)
@@ -1711,12 +1830,13 @@ async function getTrends(weeksBack) {
 
   function blank() { return { panels: 0, withActual: 0, budget: 0, actual: 0, est: 0, actualE: 0, kg: 0, kgHrs: 0, rework: 0 }; }
   function add(t, p) {
+    t.rework += p.r;
+    if (p.r > 0 && !p.b && !p.e && !p.a && !p.kg) return; // rework on its own isn't another panel waiting for an Actual
     t.panels++;
     if (p.a > 0) t.withActual++;
     if (p.a > 0 && p.b > 0) { t.budget += p.b; t.actual += p.a; }
     if (p.a > 0 && p.e > 0) { t.est += p.e; t.actualE += p.a; }
     if (p.a > 0 && p.kg > 0) { t.kg += p.kg; t.kgHrs += p.a; }
-    t.rework += p.r;
   }
   const totals = blank();
   const byWeek = {};
@@ -1957,7 +2077,7 @@ function loadPage() {
     ' try{var j=await send("/api/board/upload?name="+encodeURIComponent(f.name),f);if(j.ok)show("pbMsg",true,boardMsg(j.result));else show("pbMsg",false,j.error);}catch(e){show("pbMsg",false,e.message);}};' +
     'var sp=document.getElementById("spGo");if(sp)sp.onclick=async function(){document.getElementById("pbMsg").textContent="Reading from SharePoint…";' +
     ' try{var j=await send("/api/board/refresh","");if(j.ok)show("pbMsg",true,boardMsg(j.result));else show("pbMsg",false,j.error);}catch(e){show("pbMsg",false,e.message);}};' +
-    'function reoMsg(r){return "Done: "+r.entries+" entries added from "+r.weeksAdded.length+" weeks"+(r.weeksSkipped.length?" ("+r.weeksSkipped.length+" weeks already in the app, skipped)":"")+", "+r.crewNames+" staff names added. <a href=/board>Open the Board view</a>";}' +
+    'function reoMsg(r){return "Done: "+r.entries+" entries added from "+r.weeksAdded.length+" weeks"+(r.weeksSkipped.length?" ("+r.weeksSkipped.length+" weeks already in the app, skipped)":"")+", "+r.crewNames+" staff names added."+(r.reworkNamed?" "+r.reworkNamed+" rework bars now show their panel number.":"")+" <a href=/board>Open the Board view</a>";}' +
     'var rs=document.getElementById("reoSp");if(rs)rs.onclick=async function(){document.getElementById("reoMsg").textContent="Reading the Reo workbook from SharePoint…";' +
     ' try{var j=await send("/api/reo/sharepoint","");if(j.ok)show("reoMsg",true,reoMsg(j.result));else show("reoMsg",false,j.error);}catch(e){show("reoMsg",false,e.message);}};' +
     'document.getElementById("reoGo").onclick=async function(){var f=document.getElementById("reoFile").files[0];if(!f){show("reoMsg",false,"Choose the file first.");return;}' +
@@ -2011,6 +2131,11 @@ const server = http.createServer(async function (req, res) {
     if (url === '/api/entries' && req.method === 'POST') {
       const d = JSON.parse(await readBody(req, 100000));
       sendJson(res, 200, { ok: true, result: await oneAtATime(function () { return addEntry(d, who); }) });
+      return;
+    }
+    if (url === '/api/rework' && req.method === 'POST') {
+      const d = JSON.parse(await readBody(req, 100000));
+      sendJson(res, 200, { ok: true, result: await oneAtATime(function () { return addRework(d, who); }) });
       return;
     }
     const m = url.match(/^\/api\/entries\/(\d+)$/);

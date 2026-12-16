@@ -203,7 +203,8 @@ async function readProductionBoard(buffer) {
 
 // ---------- Reo Digital Planning Board ----------
 // Week tabs named dd.mm.yy. 63 rows per day (Mon-Sat). Entry rows have a time in column B.
-// Each team block: Budget, Est, Actual, Rework (columns c..c+3), Ref shown in c+4..c+6, KG in c+8.
+// Each team block: Budget, Est, Actual, Rework (columns c..c+3), then their bars with the Ref in c+4..c+7, KG in c+8.
+// Rework is its own bar for its own panel (Ref in c+7), so it becomes its own entry even when it shares a row with a Budget.
 // Staff names sit in row 3 of each day, across the team block.
 const REO_BUDGET_COLS = [2, 11, 20, 29, 38, 47, 56, 66, 75];
 const REO_TEAMS = [1, 2, 3, 4, 5, 6, 7, 8, 9];
@@ -239,6 +240,11 @@ function refOf(row, c) {
   return '';
 }
 
+function reworkRefOf(row, c) {
+  const v = text(row[c + 7]);
+  return v && !/ hrs$/.test(v) ? v : '';
+}
+
 function looksLikeName(s) {
   // Staff cells hold first names; skip numbers, times and headings.
   return s !== '' && /[A-Za-z]/.test(s) && !/^(staff|budget|est|actual|rework|kg|team\b)/i.test(s) && s.length <= 40;
@@ -271,11 +277,16 @@ function extractReoWeek(tabName, rows) {
         const nums = [num(row[c]), num(row[c + 1]), num(row[c + 2]), num(row[c + 3]), num(row[c + 8])]
           .map(function (x) { return x !== null && x > 0 ? x : null; });
         if (nums.every(function (x) { return x === null; })) return;
-        entries.push({
-          week_monday: week, work_date: addDaysIso(week, day), start_time: start, team_id: REO_TEAMS[k], ref: refOf(row, c),
-          budget_hours: nums[0] === null ? null : r4(nums[0]), est_hours: nums[1], actual_hours: nums[2], rework_hours: nums[3], reo_kg: nums[4],
-          source_cell: "'" + String(tabName).trim() + "'!" + colLetter(c) + (r + 1)
-        });
+        const put = function (ref, n, col) {
+          entries.push({
+            week_monday: week, work_date: addDaysIso(week, day), start_time: start, team_id: REO_TEAMS[k], ref: ref,
+            budget_hours: n[0] === null ? null : r4(n[0]), est_hours: n[1], actual_hours: n[2], rework_hours: n[3], reo_kg: n[4],
+            source_cell: "'" + String(tabName).trim() + "'!" + colLetter(col) + (r + 1)
+          });
+        };
+        const other = [nums[0], nums[1], nums[2], nums[4]].some(function (x) { return x !== null; });
+        if (other) put(refOf(row, c), [nums[0], nums[1], nums[2], null, nums[4]], c);
+        if (nums[3] !== null) put(reworkRefOf(row, c) || refOf(row, c), [null, null, null, nums[3], null], other ? c + 3 : c);
       });
     }
   }
