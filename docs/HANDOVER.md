@@ -1,6 +1,6 @@
 # Handover
 
-Last updated: 17 Dec 2026, 9:50am.
+Last updated: 17 Dec 2026, 10:15am.
 
 **For a new chat:** read this, `CLAUDE.md` and `DEMO-RULES.md`, then wait for Glenn's instruction. Don't start any task on your own. The step-by-step plan is `claude/reo-planner-build-plan.md` in the claude.ai Project "Precast" (not in this repo). Paul's brief is `claude/demo-build-handover.md` in the same place.
 
@@ -55,6 +55,7 @@ Last updated: 17 Dec 2026, 9:50am.
   - `node test/rework.js` (27 checks)
   - `node test/rework-log.js` (18 checks)
   - `node test/follow-workbook.js` (15 checks)
+  - `node test/workbook-off.js` (3 checks)
 - `test/stand-in-db.js` fakes the database in memory, so nothing touches Azure. An unknown query throws: add it there when the code gains a new one.
 - Build on `reo-planner-build`. **Ask Glenn before every push to `main`:** a push that changes `app/` updates the live app (about 1.5 minutes, then 1 to 2 more to restart).
 - Then check it in Glenn's Chrome (Claude's workspace can't reach the app). Use next week, the name "Glenn test", and remove the test entries after.
@@ -76,18 +77,18 @@ Last updated: 17 Dec 2026, 9:50am.
 
 ## Switching Emerson over
 1. Done 17 Dec: extra hours live, `APPROVER_PIN` is set. Glenn's own Chrome is signed in as Paul on `/approve`.
-2. Emerson stops using the workbook. Press "Update from SharePoint now" on `/load` one last time.
-3. Set `REO_REFRESH=off` in Azure, so the workbook stops feeding the Board.
-4. Switch off the 4pm budget-check email: it reads the workbook, so it would go stale.
-5. Update the user guide: "What it stops" says planning over the budget is refused.
+2. Done 17 Dec, about 9:57am: last read of the workbook (nothing new), then `REO_REFRESH=off` set in Azure (Glenn OK'd). The Production Board link is still on.
+3. Done 17 Dec: the flow "Reo Budget Check – Live" (4pm email) is turned off in Power Automate. Turn it back on there if needed.
+4. **Waiting for Glenn's OK:** clear Sat 12, Mon 14, Tue 15, Wed 16 and Thu 17 Dec (56 lines) so Emerson can put them in himself as training. The staff stay. Every removed line is kept in `audit_log`, and the workbook still has all but the 6 planned in the app.
+5. **Built on the branch, not live:** with `REO_REFRESH=off`, "Load data" loses its Reo workbook button and upload, and an import is refused (`test/workbook-off.js`). Put it live before step 4, or one press would bring the cleared lines back.
+6. Done: two guides, one for Emerson and one for Paul (see Links).
 
 ## Watch out for
-- **The Board follows the Reo workbook** (live since 16 Dec, 3:35pm; Glenn asked for it to be kept up to date). Every 10 minutes, when the file has changed, and from "Update from SharePoint now" on `/load`. Read only.
+- **The Reo workbook is switched off since 17 Dec** (`REO_REFRESH=off`). How it worked while it was on (16 to 17 Dec): Every 10 minutes, when the file has changed, and from "Update from SharePoint now" on `/load`. Read only.
   - Lines are matched by their cell. New, changed and removed lines follow the sheet; so do staff and the Rework Log.
   - Anything planned or changed in the app is never touched. If the same panel is in both, `/load` lists it under "On the Board twice" and a person removes one.
   - A blank week, or one that suddenly has less than half its lines, is left alone. Old lines are kept in `audit_log` (`reo_import`).
   - `POST /api/reo/sharepoint?preview=1` lists what would change without changing it.
-  - **When Emerson plans only in the app, set `REO_REFRESH=off` in Azure.** Otherwise the sheet keeps feeding the Board.
 - Some entries this week were added in the app by someone trying it out. Leave them unless Glenn says.
 - The team KG total also counts KG lines from the workbook that have no hours, the same as the workbook's own total.
 
@@ -100,7 +101,7 @@ Last updated: 17 Dec 2026, 9:50am.
 
 ## Daily budget-check email (Power Automate)
 - Flow "Reo Budget Check – Live", Mon-Sat 4:00pm. Reads both live workbooks (read only), emails Glenn, Paul and Emerson.
-- Keep it running while Emerson plans in the workbook. Once he plans only in the app it can be retired (it's in the email Glenn is sending Paul).
+- **Turned off 17 Dec**, because Emerson plans in the app now.
 
 ## Still open
 - Staff sign-in. Staff colours by employer from the workbook aren't shown.
@@ -108,7 +109,8 @@ Last updated: 17 Dec 2026, 9:50am.
 - "Precast owns it": move the code to a Precast-owned GitHub account (planned, not done).
 
 ## Links
-- User guide for Paul (Claude Doc, made-up panels): https://claude.ai/artifact/Dqx5u3QL2hVmWfj8K5jF3q . Updated 16 Dec, 4:20pm: rework, folding teams, halved hours, following the workbook.
+- Emerson's guide (Claude Doc, made-up panels): https://claude.ai/artifact/Dqx5u3QL2hVmWfj8K5jF3q
+- Paul's guide (approvals, budget, rework, trends): https://claude.ai/artifact/2G9AUpNsBBC3PDvbRoQQjN
 - Presentation (Miro, 14 Dec): https://miro.com/app/board/uXjVEEdUhvE=/
 - Current and future state (Claude Doc): https://claude.ai/artifact/GEcq1xSjQtghQoChamkBbQ
 - Pilot build guide (Claude Doc): https://claude.ai/artifact/Urhnh1G9217JENcnGLtMri

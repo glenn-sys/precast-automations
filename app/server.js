@@ -1335,8 +1335,10 @@ async function importReoFromSharePoint(who, opts) {
   return out;
 }
 
+// Emerson plans in the app since 17 Dec, so the workbook is switched off (REO_REFRESH=off in Azure): no checks, no button, no upload.
+function reoOff() { return process.env.REO_REFRESH === 'off'; }
 function reoAuto() {
-  return !!process.env.REO_SHAREPOINT_URL && process.env.REO_REFRESH !== 'off';
+  return !!process.env.REO_SHAREPOINT_URL && !reoOff();
 }
 
 const same2 = function (a, b) { return (isBlank(a) ? null : r2(a)) === (isBlank(b) ? null : r2(b)); };
@@ -1378,6 +1380,7 @@ function reoLine(x) {
 
 // opts.preview: work out what would change, and change nothing.
 async function importReoBoard(buffer, who, opts) {
+  if (reoOff()) throw new Error('The Reo workbook is switched off: the Board is planned in the app now.');
   const book = (await reader.readReoBoard(buffer)).filter(function (w) { return w.week; });
   const log = await reader.readReworkLog(buffer);
   return oneAtATime(function () { return followReo(book, log, who, !!(opts && opts.preview)); });
@@ -2256,13 +2259,14 @@ function loadPage() {
         (process.env.BOARD_SHAREPOINT_URL ? '<p><button id="spGo" style="' + btn + ';background:#fff;color:#253C5A;border:1px solid #C6C7C9">Try SharePoint now (test)</button></p>' : '')) +
     '<p><label for="pbFile"><b>Upload a copy</b> (Production Board_2023.xlsx)</label><br><input type="file" id="pbFile" accept=".xlsx"></p>' +
     '<p><button id="pbGo" style="' + btn + '">Refresh from this file</button></p><p id="pbMsg" role="status"></p></section>' +
+    (reoOff() ? '<section style="' + card + '"><h2 style="margin-top:0;font-size:18px">Reo Digital Planning Board</h2><p>Switched off. The Board is planned in the app now, and the workbook no longer changes it.</p></section>' :
     '<section style="' + card + '"><h2 style="margin-top:0;font-size:18px">Reo Digital Planning Board</h2>' +
     '<p>Keeps the Board the same as the workbook: new, changed and removed lines, and the staff on each team. It only reads the workbook. ' +
     '<b>Anything planned or changed in the app is left alone.</b></p>' +
     (reoAuto() ? '<p>It checks on its own every few minutes' + (lastReo ? ', last read ' + esc(nzTime(lastReo.at)) : '') + '.' + (lastReoError ? ' <span class="bad">The last check failed: ' + esc(lastReoError) + '</span>' : '') + '</p>' : '') +
     (process.env.REO_SHAREPOINT_URL ? '<p>Linked to SharePoint (read only):</p><p><button id="reoSp" style="' + btn + '">Update from SharePoint now</button></p><p class="muted">Or upload a copy instead:</p>' : '') +
     '<p><label for="reoFile"><b>Choose the workbook</b> (Reo_Digital_Planning_Board_2026.xlsx)</label><br><input type="file" id="reoFile" accept=".xlsx"></p>' +
-    '<p><button id="reoGo" style="' + btn + (process.env.REO_SHAREPOINT_URL ? ';background:#fff;color:#253C5A;border:1px solid #C6C7C9' : '') + '">Import this file</button></p><p id="reoMsg" role="status"></p></section>' +
+    '<p><button id="reoGo" style="' + btn + (process.env.REO_SHAREPOINT_URL ? ';background:#fff;color:#253C5A;border:1px solid #C6C7C9' : '') + '">Import this file</button></p><p id="reoMsg" role="status"></p></section>') +
     '<script>' +
     'function show(id,ok,html){document.getElementById(id).innerHTML="<span class="+(ok?"ok":"bad")+">"+html+"</span>";}' +
     'function boardMsg(r){return r.unchanged?"No change since the last refresh.":"Done: "+r.panels+" panels on the board ("+r.added+" new, "+r.changed+" changed or removed), "+r.flagged+" rows couldn\'t be read. <a href=/status>See status</a>";}' +
@@ -2276,7 +2280,7 @@ function loadPage() {
     'function reoMsg(r){return "Up to date with the workbook: "+r.added+" new, "+r.changed+" changed, "+r.removed+" removed, staff updated on "+r.crewDays+" team days, "+r.reworkLog+" Rework Log lines. <a href=/board>Open the Board</a>"+li("On the Board twice (planned in the app and in the workbook). Remove one:",r.twice)+li("Changed in the app, so left alone:",r.kept)+li("Weeks not updated:",r.skipped);}' +
     'var rs=document.getElementById("reoSp");if(rs)rs.onclick=async function(){document.getElementById("reoMsg").textContent="Reading the Reo workbook from SharePoint…";' +
     ' try{var j=await send("/api/reo/sharepoint","");if(j.ok)show("reoMsg",true,reoMsg(j.result));else show("reoMsg",false,j.error);}catch(e){show("reoMsg",false,e.message);}};' +
-    'document.getElementById("reoGo").onclick=async function(){var f=document.getElementById("reoFile").files[0];if(!f){show("reoMsg",false,"Choose the file first.");return;}' +
+    'var rg=document.getElementById("reoGo");if(rg)rg.onclick=async function(){var f=document.getElementById("reoFile").files[0];if(!f){show("reoMsg",false,"Choose the file first.");return;}' +
     ' document.getElementById("reoMsg").textContent="Reading the workbook…";' +
     ' try{var j=await send("/api/reo/import",f);if(!j.ok){show("reoMsg",false,j.error);return;}var r=j.result;' +
     '  show("reoMsg",true,reoMsg(r));' +
