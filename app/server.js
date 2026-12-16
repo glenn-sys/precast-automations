@@ -234,20 +234,13 @@ async function getTeams() {
   return r.recordset;
 }
 
-// The Monday of this week, by the clock in New Zealand.
-function thisWeek() {
-  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Pacific/Auckland' });
-  return addDays(today, -((new Date(today).getUTCDay() + 6) % 7));
-}
-
-// Weeks with entries, plus this week, next week and the week after the latest, so they can always be planned.
+// Weeks with entries, plus the week after the latest so a new week can be planned.
 async function getPlannerWeeks() {
   const pool = await getPool();
   const r = await pool.request().query('SELECT DISTINCT week_monday FROM reo_plan_entries ORDER BY week_monday');
   const weeks = r.recordset.map(function (x) { return isoDate(x.week_monday); });
   if (weeks.length > 0) weeks.push(addDays(weeks[weeks.length - 1], 7));
-  [thisWeek(), addDays(thisWeek(), 7)].forEach(function (w) { if (weeks.indexOf(w) < 0) weeks.push(w); });
-  return weeks.sort();
+  return weeks;
 }
 
 function entryOut(e, week) {
@@ -514,7 +507,7 @@ async function decideExtra(id, decision, hours, note, cred) {
 
 async function getPlan(week) {
   const weeks = await getPlannerWeeks();
-  if (!isMonday(week)) week = thisWeek();
+  if (!isMonday(week)) week = weeks.length > 1 ? weeks[weeks.length - 2] : (weeks[0] || '');
   if (weeks.indexOf(week) < 0) { weeks.push(week); weeks.sort(); }
   const teams = await getTeams();
   const entries = week ? await getPlannerWeek(week) : [];
