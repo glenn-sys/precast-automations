@@ -95,7 +95,7 @@ Last updated: 16 Dec 2026, 4:05pm.
 - "Precast owns it": move the code to a Precast-owned GitHub account (planned, not done).
 
 ## Links
-- User guide for Paul (Claude Doc, made-up panels): https://claude.ai/artifact/Dqx5u3QL2hVmWfj8K5jF3q . Update it when rework is built.
+- User guide for Paul (Claude Doc, made-up panels): https://claude.ai/artifact/Dqx5u3QL2hVmWfj8K5jF3q . Updated 16 Dec, 4:20pm: rework, folding teams, halved hours, following the workbook.
 - Presentation (Miro, 14 Dec): https://miro.com/app/board/uXjVEEdUhvE=/
 - Current and future state (Claude Doc): https://claude.ai/artifact/GEcq1xSjQtghQoChamkBbQ
 - Pilot build guide (Claude Doc): https://claude.ai/artifact/Urhnh1G9217JENcnGLtMri
