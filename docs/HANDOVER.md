@@ -1,13 +1,13 @@
 # Handover
 
-Last updated: 17 Dec 2026, 9:45am.
+Last updated: 17 Dec 2026, 9:50am.
 
 **For a new chat:** read this, `CLAUDE.md` and `DEMO-RULES.md`, then wait for Glenn's instruction. Don't start any task on your own. The step-by-step plan is `claude/reo-planner-build-plan.md` in the claude.ai Project "Precast" (not in this repo). Paul's brief is `claude/demo-build-handover.md` in the same place.
 
 ## Where things stand
 - **Live: https://precast-reo-demo-gsa9ewerhsb5caen.newzealandnorth-01.azurewebsites.net/** on the live database `reo-demo`. `main` and the branch `reo-planner-build` hold the same code.
 - Plan steps 1, 2, 3 and 5 are done and live: locked budget, click to plan, change on the Board, long cages.
-- **Extra hours with Paul's approval are built on `reo-planner-build`, not live yet** (17 Dec): waiting for Glenn's OK to push to `main`.
+- **Extra hours with Paul's approval are live** (17 Dec, 9:38am, commit 2c6c671). Checked on the live app as "Glenn test" (plan over, raise, add to a planned panel, remove); test entries removed. Approve and Decline weren't pressed on live, because they log as Paul.
 - The Board is stripped back to planning only (Glenn, 16 Dec).
 - **Emerson is about to switch from the workbook to the app** (Glenn, 17 Dec). Extra hours was the last missing feature. See "Switching Emerson over" below.
 
@@ -75,7 +75,7 @@ Last updated: 17 Dec 2026, 9:45am.
 5. **Speed test:** five panels on the Board against five in a test copy of the workbook. Needs a person.
 
 ## Switching Emerson over
-1. Extra hours live, and checked on the live app as "Glenn test". Check `/approve` asks for a PIN; if it says the setting is missing, Glenn types `APPROVER_PIN` in Azure.
+1. Done 17 Dec: extra hours live, `APPROVER_PIN` is set. Glenn's own Chrome is signed in as Paul on `/approve`.
 2. Emerson stops using the workbook. Press "Update from SharePoint now" on `/load` one last time.
 3. Set `REO_REFRESH=off` in Azure, so the workbook stops feeding the Board.
 4. Switch off the 4pm budget-check email: it reads the workbook, so it would go stale.
