@@ -43,12 +43,16 @@ function run(q, p) {
   if (has('INSERT INTO reo_plan_entries (week_monday, work_date, team_id, ref, start_time, rework_hours')) {
     return out([{ id: seedEntry({ week_monday: p.w, work_date: p.d, team_id: p.t, ref: p.ref, start_time: p.start, rework_hours: p.rw, rework_issue: p.issue, rework_who: p.names, source: 'screen', created_by: p.who }) }]);
   }
-  const time = function (d) { return d ? new Date(d).getTime() : null; };
-  if (has('UPDATE reo_plan_entries SET ref = @ref')) {
-    const hit = db.entries.filter(function (e) { return e.source === 'history' && e.ref === null && e.budget_hours === null && t(e.work_date) === t(p.d) && e.team_id === p.t && time(e.start_time) === time(p.start) && e.rework_hours === p.rw; });
-    hit.forEach(function (e) { e.ref = p.ref; });
-    return { recordset: [], rowsAffected: [hit.length] };
+  if (has('FROM reo_plan_entries ORDER BY id')) return out(db.entries.slice().sort(function (a, b) { return a.id - b.id; }));
+  if (has('SELECT DISTINCT record_id FROM audit_log')) return out(db.audit.filter(function (a) { return /reo_plan_entries/.test(a.q) && a.before; }).map(function (a) { return { record_id: a.id }; }));
+  if (has("DELETE FROM reo_plan_entries WHERE id = @id AND source = 'history'")) { db.entries = db.entries.filter(function (e) { return !(e.id === p.id && e.source === 'history'); }); return out([]); }
+  if (has('UPDATE reo_plan_entries SET work_date = @d')) {
+    db.entries.filter(function (e) { return e.id === p.id && e.source === 'history'; }).forEach(function (e) {
+      Object.assign(e, { work_date: p.d, team_id: p.t, ref: p.ref, start_time: p.start, budget_hours: p.b, est_hours: p.est, actual_hours: p.act, rework_hours: p.rw, reo_kg: p.kg, rework_issue: p.issue, rework_who: p.names });
+    });
+    return out([]);
   }
+  if (has('DELETE FROM reo_crew_members')) { db.crew = db.crew.filter(function (c) { return !(t(c.work_date) === t(p.d) && c.team_id === p.t && (c.source || 'history') === 'history'); }); return out([]); }
   if (has('UPDATE reo_plan_entries SET rework_issue = @issue')) {
     db.entries.filter(function (e) { return e.source === 'history' && e.rework_hours > 0 && e.budget_hours === null && !e.rework_issue && t(e.work_date) === t(p.d) && String(e.ref).toUpperCase() === p.ref.toUpperCase(); })
       .forEach(function (e) { e.rework_issue = p.issue; e.rework_who = p.names; });
@@ -63,7 +67,11 @@ function run(q, p) {
     list.forEach(function (e) { seedEntry(Object.assign({}, e, { ref: e.ref || null, start_time: e.start_time ? new Date('1970-01-01T' + e.start_time + ':00Z') : null })); });
     return out([{ n: list.length }]);
   }
-  if (has('INSERT INTO reo_crew_members')) return out([{ n: 0 }]);
+  if (has('INSERT INTO reo_crew_members') && p.j) {
+    const list = JSON.parse(p.j).filter(function (c) { return !db.crew.some(function (o) { return t(o.work_date) === t(c.work_date) && o.team_id === c.team_id; }); });
+    list.forEach(function (c) { db.crew.push({ work_date: new Date(c.work_date), team_id: c.team_id, position: c.position, name: c.name, labour_hours: c.labour, source: 'history' }); });
+    return out([{ n: list.length }]);
+  }
   if (has('UPDATE reo_plan_entries SET')) {
     db.entries.filter(function (e) { return e.id === p.id; }).forEach(function (e) {
       Object.assign(e, { budget_hours: p.b, start_time: p.start, est_hours: p.est, actual_hours: p.act, rework_hours: p.rw, reo_kg: p.kg, week_monday: p.w, work_date: p.d, team_id: p.t, rework_issue: p.issue, rework_who: p.names });

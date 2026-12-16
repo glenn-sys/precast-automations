@@ -42,13 +42,13 @@ async function main() {
 
   console.log('Import');
   // As the live app is now: the week is already in, with rework bars that lost their panel number
-  standIn.seedEntry({ week_monday: '2026-11-09', work_date: '2026-11-09', team_id: 5, start_time: new Date('1970-01-01T11:15:00Z'), rework_hours: 4 });
-  standIn.seedEntry({ week_monday: '2026-11-09', work_date: '2026-11-09', team_id: 2, start_time: new Date('1970-01-01T12:00:00Z'), rework_hours: 2 });
+  standIn.seedEntry({ week_monday: '2026-11-09', work_date: '2026-11-09', team_id: 5, start_time: new Date('1970-01-01T11:15:00Z'), rework_hours: 4, source_cell: "'09.11.26'!AM27" });
+  standIn.seedEntry({ week_monday: '2026-11-09', work_date: '2026-11-09', team_id: 2, start_time: new Date('1970-01-01T12:00:00Z'), rework_hours: 2, source_cell: "'09.11.26'!L30" });
   let x = await call('POST', '/api/reo/import', await book(LOG));
-  ok('old bars get their panel numbers; nothing added twice', x.ok && x.result.reworkNamed === 2 && x.result.entries === 0 && standIn.db.entries.length === 2 && standIn.db.entries[0].ref === 'A2', x);
+  ok('old bars get their panel numbers; the one line it didn\'t have is added', x.ok && x.result.changed === 2 && x.result.added === 1 && standIn.db.entries.length === 3 && standIn.db.entries[0].ref === 'A2', x);
   ok('4 lines read from the Rework Log', x.ok && x.result.reworkLog === 4 && standIn.db.log.length === 4, standIn.db.log);
   ok('the bar gets its reason and who', standIn.db.entries[0].rework_issue === 'Drawings and specifications' && standIn.db.entries[0].rework_who === 'Ann, Bob', standIn.db.entries[0]);
-  x = await call('POST', '/api/reo/import', await book(LOG)); ok('importing again doesn\'t double it', x.ok && standIn.db.log.length === 4 && x.result.reworkNamed === 0, x);
+  x = await call('POST', '/api/reo/import', await book(LOG)); ok('importing again doesn\'t double it', x.ok && standIn.db.log.length === 4 && x.result.changed === 0 && x.result.added === 0, x);
   x = await call('POST', '/api/reo/import', await book([], true)); ok('a workbook without the tab doesn\'t wipe it', x.ok && standIn.db.log.length === 4, x);
 
   console.log('Totals');

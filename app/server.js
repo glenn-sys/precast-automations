@@ -23,8 +23,8 @@
 //   PUT    /api/crew                           set the staff (and their labour hours) for one team on one day
 //   POST   /api/board/upload                   refresh the Production Board from an uploaded .xlsx (body = the file)
 //   POST   /api/board/refresh                  refresh the Production Board from SharePoint now
-//   POST   /api/reo/import                     import history entries and staff from the Reo workbook (body = the file)
-//   POST   /api/reo/sharepoint                 the same, read straight from SharePoint (REO_SHAREPOINT_URL)
+//   POST   /api/reo/import                     make the app's copy match the Reo workbook (body = the file)
+//   POST   /api/reo/sharepoint                 the same, read straight from SharePoint (REO_SHAREPOINT_URL). ?preview=1 lists the changes without making them
 //   GET    /api/requests                       over-budget requests waiting for Paul, plus recent decisions
 //   POST   /api/requests/:id/decide            Paul approves or declines ({ decision, note, pin }); needs Paul's PIN or his signed-in device
 // Over budget (15 Dec): entries still save, but stay UNAPPROVED (red) until Paul approves on /approve with his PIN (APPROVER_PIN setting).
@@ -1243,6 +1243,12 @@ function startBoardTimer() {
   }
   setTimeout(tick, 15000);
   setInterval(tick, mins * 60000);
+  if (reoAuto()) {
+    setInterval(function () {
+      importReoFromSharePoint('Automatic refresh', { auto: true })
+        .catch(function (e) { lastReoError = e.message; console.error('Reo workbook refresh failed:', e.message); });
+    }, mins * 60000);
+  }
 }
 
 async function getBoardStatus() {
@@ -1335,54 +1341,158 @@ async function setCrew(d, who) {
   }
 }
 
-// ---------- import from the Reo Digital Planning Board (adds only: never replaces anything already in the app) ----------
-// Weeks already in the app are skipped, so entries made on the Plan screen are never overwritten.
-// Staff are added only for team-days that have none yet. Rework imported before 16 Dec came in without its panel number; that blank is filled in.
-// Named function: import history and staff straight from the live Reo workbook in SharePoint (read only; never writes to it).
-async function importReoFromSharePoint(who) {
+// ---------- following the Reo Digital Planning Board ----------
+// Keeps the app's copy of the workbook the same as the workbook (read only: it never writes to the workbook).
+//   - Lines that came from the workbook are added, changed or removed to match it, by their cell ('14.12.26'!C69).
+//   - Anything planned in the app, or changed in the app since it came in, is never touched. It's reported instead.
+//   - A week that isn't in the workbook, or is blank there, is left alone. So is a week that suddenly looks half empty.
+// Runs on its own while Emerson still plans in the workbook. Once he plans only in the app: app setting REO_REFRESH=off.
+let lastReo = null;        // { at, modified, result } of the last good read
+let lastReoError = null;
+
+async function importReoFromSharePoint(who, opts) {
   const url = process.env.REO_SHAREPOINT_URL;
   if (!url) throw new Error('No SharePoint address for the Reo workbook yet (REO_SHAREPOINT_URL).');
-  const f = await sharepoint.fetchFileByUrl(url);
-  const out = await importReoBoard(f.buffer, who);
+  const auto = opts && opts.auto;
+  const f = await sharepoint.fetchFileByUrl(url, auto && lastReo ? lastReo.modified : null);
+  if (f.unchanged) return { unchanged: true };
+  const out = await importReoBoard(f.buffer, who, opts);
   out.file = f.name;
   out.modified = f.modified;
+  if (!out.preview) { lastReo = { at: new Date(), modified: f.modified }; lastReoError = null; }
   return out;
 }
 
-async function importReoBoard(buffer, who) {
-  const weeks = await reader.readReoBoard(buffer);
-  const log = await reader.readReworkLog(buffer);
-  const pool = await getPool();
-  const have = await pool.request().query('SELECT DISTINCT week_monday FROM reo_plan_entries');
-  const haveWeeks = {};
-  have.recordset.forEach(function (x) { haveWeeks[isoDate(x.week_monday)] = true; });
-  const result = { weeksAdded: [], weeksSkipped: [], weeksBlank: [], entries: 0, crewNames: 0, reworkNamed: 0, reworkLog: 0, reworkUnnamed: [] };
-  const entries = [];
-  const rework = [];
-  const crew = [];
+function reoAuto() {
+  return !!process.env.REO_SHAREPOINT_URL && process.env.REO_REFRESH !== 'off';
+}
+
+const same2 = function (a, b) { return (isBlank(a) ? null : r2(a)) === (isBlank(b) ? null : r2(b)); };
+const REO_FIELDS = ['budget_hours', 'est_hours', 'actual_hours', 'rework_hours', 'reo_kg'];
+
+// What has to change for the app's copy to match the workbook. have: entries in the app for these weeks. touched: ids changed in the app.
+function compareReo(weeks, have, touched) {
+  const out = { add: [], change: [], gone: [], kept: [], skipped: [] };
   weeks.forEach(function (w) {
-    if (!w.week) return;
-    if (w.blank) { result.weeksBlank.push(w.week); return; } // blank template weeks: no entries, and their staff names are only placeholders
-    crew.push.apply(crew, w.crew);
-    w.entries.forEach(function (e) { if (e.near) result.reworkUnnamed.push(e.source_cell + ' ' + e.rework_hours + ' hrs: ' + e.near); });
-    if (haveWeeks[w.week]) {
-      result.weeksSkipped.push(w.week);
-      w.entries.forEach(function (e) { if (e.rework_hours && e.ref) rework.push(e); });
+    const mine = have.filter(function (e) { return e.source === 'history' && isoDate(e.week_monday) === w.week; });
+    if (mine.length >= 20 && w.entries.length < mine.length / 2) {
+      out.skipped.push(w.week + ': the workbook now has ' + w.entries.length + ' lines against ' + mine.length + ' in the app, so nothing was changed');
       return;
     }
-    result.weeksAdded.push(w.week);
-    w.entries.forEach(function (e) { entries.push(e); });
+    const byCell = {};
+    mine.forEach(function (e) { if (e.source_cell && !byCell[e.source_cell]) byCell[e.source_cell] = e; });
+    const used = {};
+    w.entries.forEach(function (x) {
+      const e = byCell[x.source_cell];
+      if (!e) { out.add.push(x); return; }
+      used[e.id] = true;
+      const same = refKey(e.ref) === refKey(x.ref) && toHHMM(e.start_time) === x.start_time && isoDate(e.work_date) === x.work_date && e.team_id === x.team_id &&
+        REO_FIELDS.every(function (k) { return same2(e[k], x[k]); });
+      if (same) return;
+      (touched[e.id] ? out.kept : out.change).push({ id: e.id, was: e, now: x });
+    });
+    mine.forEach(function (e) { if (!used[e.id]) (touched[e.id] ? out.kept : out.gone).push({ id: e.id, was: e, now: null }); });
   });
+  return out;
+}
+
+function reoLine(x) {
+  if (!x) return 'nothing';
+  const day = castLabel(isoDate(x.work_date));
+  const hrs = [['Budget', 'budget_hours'], ['Est', 'est_hours'], ['Actual', 'actual_hours'], ['Rework', 'rework_hours'], ['KG', 'reo_kg']]
+    .filter(function (k) { return !isBlank(x[k[1]]); }).map(function (k) { return k[0] + ' ' + r2(x[k[1]]); });
+  return (x.ref || 'no panel') + ', ' + day + ' ' + (x.team_id === RULES.cbTeamId ? 'C&B' : 'Team ' + x.team_id) + ', ' + hrs.join(', ');
+}
+
+// opts.preview: work out what would change, and change nothing.
+async function importReoBoard(buffer, who, opts) {
+  const book = (await reader.readReoBoard(buffer)).filter(function (w) { return w.week; });
+  const log = await reader.readReworkLog(buffer);
+  return oneAtATime(function () { return followReo(book, log, who, !!(opts && opts.preview)); });
+}
+
+async function followReo(book, log, who, preview) {
+  const pool = await getPool();
+  const weeks = book.filter(function (w) { return !w.blank; }); // blank template weeks: no entries, and their staff names are only placeholders
+  const all = (await pool.request().query('SELECT id, week_monday, work_date, team_id, ref, start_time, budget_hours, est_hours, actual_hours, rework_hours, reo_kg,' +
+    ' rework_issue, rework_who, source, source_cell FROM reo_plan_entries ORDER BY id')).recordset;
+  const touched = {};
+  (await pool.request().query("SELECT DISTINCT record_id FROM audit_log WHERE table_name = 'reo_plan_entries' AND before_json IS NOT NULL")).recordset
+    .forEach(function (x) { touched[x.record_id] = true; });
+  const d = compareReo(weeks, all, touched);
+  const skip = {};
+  d.skipped.forEach(function (t) { skip[t.slice(0, 10)] = true; });
+  const follow = weeks.filter(function (w) { return !skip[w.week]; });
+  const result = { preview: preview, weeks: follow.length, added: d.add.length, changed: d.change.length, removed: d.gone.length, crewDays: 0, reworkLog: 0,
+    skipped: d.skipped, details: [], kept: [], twice: [] };
+  d.add.forEach(function (x) { result.details.push('New: ' + reoLine(x)); });
+  d.change.forEach(function (c) { result.details.push('Changed: ' + reoLine(c.was) + ' -> ' + reoLine(c.now)); });
+  d.gone.forEach(function (c) { result.details.push('Gone: ' + reoLine(c.was)); });
+  d.kept.forEach(function (c) { result.kept.push('In the app: ' + reoLine(c.was) + '. In the workbook: ' + reoLine(c.now)); });
+
+  // Panels planned in the app and also in the workbook that week: they'd show twice, so say so. A person decides which one stays.
+  const inBook = {};
+  follow.forEach(function (w) { w.entries.forEach(function (x) { if (x.ref && x.budget_hours) inBook[w.week + '|' + deptOf(x.team_id) + '|' + refKey(x.ref)] = x; }); });
+  all.forEach(function (e) {
+    const x = e.source === 'screen' && e.ref && Number(e.budget_hours) > 0 ? inBook[isoDate(e.week_monday) + '|' + deptOf(e.team_id) + '|' + refKey(e.ref)] : null;
+    if (x) result.twice.push('In the app: ' + reoLine(e) + '. In the workbook: ' + reoLine(x));
+  });
+
+  // Staff: the same idea, one team on one day at a time. A team set in the app stays as it is.
+  const nameKey = function (list) { return list.map(function (m) { return m.name + '/' + (isBlank(m.labour) ? '' : r2(m.labour)); }).join(','); };
+  const crewHave = {};
+  if (follow.length) {
+    const days = follow.map(function (w) { return w.week; }).sort();
+    (await pool.request().input('a', sql.Date, new Date(days[0])).input('b', sql.Date, new Date(addDays(days[days.length - 1], 6)))
+      .query('SELECT work_date, team_id, position, name, labour_hours, source FROM reo_crew_members WHERE work_date BETWEEN @a AND @b ORDER BY work_date, team_id, position')).recordset
+      .forEach(function (c) {
+        const k = isoDate(c.work_date) + '|' + c.team_id;
+        if (!crewHave[k]) crewHave[k] = { members: [], screen: false };
+        crewHave[k].members.push({ name: c.name, labour: c.labour_hours });
+        if (c.source !== 'history') crewHave[k].screen = true;
+      });
+  }
   const crewRows = [];
-  crew.forEach(function (c) {
-    c.members.forEach(function (m, i) { crewRows.push({ work_date: c.work_date, team_id: c.team_id, position: i + 1, name: m.name, labour: m.labour }); });
+  const crewClear = [];
+  const crewSeen = {};
+  follow.forEach(function (w) {
+    w.crew.forEach(function (c) {
+      const k = c.work_date + '|' + c.team_id;
+      crewSeen[k] = true;
+      const old = crewHave[k];
+      if (old && (old.screen || nameKey(old.members) === nameKey(c.members))) return;
+      if (old) crewClear.push(k);
+      result.crewDays++;
+      c.members.forEach(function (m, i) { crewRows.push({ work_date: c.work_date, team_id: c.team_id, position: i + 1, name: m.name, labour: m.labour }); });
+    });
+    Object.keys(crewHave).forEach(function (k) {
+      const day = k.split('|')[0];
+      if (day >= w.week && day <= addDays(w.week, 6) && !crewSeen[k] && !crewHave[k].screen) { crewClear.push(k); result.crewDays++; }
+    });
   });
+  if (preview) { result.reworkLog = log ? log.length : 0; return result; }
+
   const tx = new sql.Transaction(pool);
   await tx.begin();
   try {
-    if (entries.length) {
-      const r = await new sql.Request(tx)
-        .input('j', sql.NVarChar(sql.MAX), JSON.stringify(entries))
+    for (let i = 0; i < d.gone.length; i++) {
+      await new sql.Request(tx).input('id', sql.Int, d.gone[i].id).query("DELETE FROM reo_plan_entries WHERE id = @id AND source = 'history'");
+    }
+    for (let i = 0; i < d.change.length; i++) {
+      const x = d.change[i].now;
+      const samePanel = refKey(d.change[i].was.ref) === refKey(x.ref) && same2(d.change[i].was.rework_hours, x.rework_hours);
+      await new sql.Request(tx)
+        .input('id', sql.Int, d.change[i].id).input('d', sql.Date, new Date(x.work_date)).input('t', sql.Int, x.team_id)
+        .input('ref', sql.NVarChar(100), x.ref || null).input('start', sql.Time(0), timeValue(x.start_time))
+        .input('b', sql.Decimal(8, 2), x.budget_hours).input('est', sql.Decimal(8, 2), x.est_hours).input('act', sql.Decimal(8, 2), x.actual_hours)
+        .input('rw', sql.Decimal(8, 2), x.rework_hours).input('kg', sql.Decimal(12, 2), x.reo_kg)
+        .input('issue', sql.NVarChar(120), samePanel ? d.change[i].was.rework_issue : null).input('names', sql.NVarChar(400), samePanel ? d.change[i].was.rework_who : null)
+        .query('UPDATE reo_plan_entries SET work_date = @d, team_id = @t, ref = @ref, start_time = @start, budget_hours = @b, est_hours = @est, actual_hours = @act,' +
+          " rework_hours = @rw, reo_kg = @kg, rework_issue = @issue, rework_who = @names WHERE id = @id AND source = 'history'");
+    }
+    if (d.add.length) {
+      await new sql.Request(tx)
+        .input('j', sql.NVarChar(sql.MAX), JSON.stringify(d.add))
         .input('who', sql.NVarChar(200), who)
         .query("INSERT INTO reo_plan_entries (week_monday, work_date, team_id, ref, budget_hours, source, source_cell, created_by, start_time, est_hours, actual_hours, rework_hours, reo_kg)" +
           " SELECT week_monday, work_date, team_id, NULLIF(ref, ''), budget_hours, 'history', source_cell, @who, start_time, est_hours, actual_hours, rework_hours, reo_kg" +
@@ -1390,15 +1500,6 @@ async function importReoBoard(buffer, who) {
           " budget_hours DECIMAL(8,2) '$.budget_hours', source_cell NVARCHAR(40) '$.source_cell', start_time TIME(0) '$.start_time'," +
           " est_hours DECIMAL(8,2) '$.est_hours', actual_hours DECIMAL(8,2) '$.actual_hours', rework_hours DECIMAL(8,2) '$.rework_hours', reo_kg DECIMAL(12,2) '$.reo_kg');" +
           ' SELECT @@ROWCOUNT AS n');
-      result.entries = r.recordset[0].n;
-    }
-    for (let i = 0; i < rework.length; i++) {
-      const r = await new sql.Request(tx)
-        .input('d', sql.Date, new Date(rework[i].work_date)).input('t', sql.Int, rework[i].team_id).input('start', sql.Time(0), timeValue(rework[i].start_time))
-        .input('rw', sql.Decimal(8, 2), r2(rework[i].rework_hours)).input('ref', sql.NVarChar(100), rework[i].ref)
-        .query("UPDATE reo_plan_entries SET ref = @ref WHERE source = 'history' AND ref IS NULL AND budget_hours IS NULL" +
-          ' AND work_date = @d AND team_id = @t AND start_time = @start AND rework_hours = @rw');
-      result.reworkNamed += r.rowsAffected[0];
     }
     if (log && log.length) {
       await new sql.Request(tx).query('DELETE FROM rework_log');
@@ -1419,8 +1520,13 @@ async function importReoBoard(buffer, who) {
       }
       result.reworkLog = log.length;
     }
+    for (let i = 0; i < crewClear.length; i++) {
+      const k = crewClear[i].split('|');
+      await new sql.Request(tx).input('d', sql.Date, new Date(k[0])).input('t', sql.Int, Number(k[1]))
+        .query("DELETE FROM reo_crew_members WHERE source = 'history' AND work_date = @d AND team_id = @t");
+    }
     if (crewRows.length) {
-      const r = await new sql.Request(tx)
+      await new sql.Request(tx)
         .input('j', sql.NVarChar(sql.MAX), JSON.stringify(crewRows))
         .input('who', sql.NVarChar(200), who)
         .query("INSERT INTO reo_crew_members (work_date, team_id, position, name, labour_hours, source, created_by)" +
@@ -1428,14 +1534,14 @@ async function importReoBoard(buffer, who) {
           " FROM OPENJSON(@j) WITH (work_date DATE '$.work_date', team_id INT '$.team_id', position INT '$.position', name NVARCHAR(100) '$.name', labour DECIMAL(6,2) '$.labour') AS s" +
           ' WHERE NOT EXISTS (SELECT 1 FROM reo_crew_members c WHERE c.work_date = s.work_date AND c.team_id = s.team_id);' +
           ' SELECT @@ROWCOUNT AS n');
-      result.crewNames = r.recordset[0].n;
     }
-    await new sql.Request(tx)
+    // Logged with the full old lines, so a change can be traced or put back
+    if (d.add.length || d.change.length || d.gone.length || result.crewDays) await new sql.Request(tx)
       .input('who', sql.NVarChar(200), who)
-      .input('after', sql.NVarChar(sql.MAX), JSON.stringify(result))
+      .input('after', sql.NVarChar(sql.MAX), JSON.stringify(Object.assign({ before: d.change.concat(d.gone).map(function (c) { return c.was; }) }, result)))
       .query("INSERT INTO audit_log (who, table_name, record_id, after_json) VALUES (@who, 'reo_import', 'reo workbook', @after)");
     await tx.commit();
-    await syncAllQuietly('Reo workbook');
+    if (APPROVALS_ON) setImmediate(function () { syncAllQuietly('Reo workbook'); });
     return result;
   } catch (e) {
     try { await tx.rollback(); } catch (e2) { /* already rolled back */ }
@@ -2164,10 +2270,11 @@ function loadPage() {
         (process.env.BOARD_SHAREPOINT_URL ? '<p><button id="spGo" style="' + btn + ';background:#fff;color:#253C5A;border:1px solid #C6C7C9">Try SharePoint now (test)</button></p>' : '')) +
     '<p><label for="pbFile"><b>Upload a copy</b> (Production Board_2023.xlsx)</label><br><input type="file" id="pbFile" accept=".xlsx"></p>' +
     '<p><button id="pbGo" style="' + btn + '">Refresh from this file</button></p><p id="pbMsg" role="status"></p></section>' +
-    '<section style="' + card + '"><h2 style="margin-top:0;font-size:18px">Reo Digital Planning Board (history and staff)</h2>' +
-    '<p>Adds the weeks from the workbook that aren\'t in the app yet, and the staff on each team each day. ' +
-    '<b>Weeks already in the app are skipped</b>, so nothing entered on the Plan screen is ever overwritten. Staff are only added where a team-day has none.</p>' +
-    (process.env.REO_SHAREPOINT_URL ? '<p>Linked to SharePoint (read only):</p><p><button id="reoSp" style="' + btn + '">Import from SharePoint now</button></p><p class="muted">Or upload a copy instead:</p>' : '') +
+    '<section style="' + card + '"><h2 style="margin-top:0;font-size:18px">Reo Digital Planning Board</h2>' +
+    '<p>Keeps the Board the same as the workbook: new, changed and removed lines, and the staff on each team. It only reads the workbook. ' +
+    '<b>Anything planned or changed in the app is left alone.</b></p>' +
+    (reoAuto() ? '<p>It checks on its own every few minutes' + (lastReo ? ', last read ' + esc(nzTime(lastReo.at)) : '') + '.' + (lastReoError ? ' <span class="bad">The last check failed: ' + esc(lastReoError) + '</span>' : '') + '</p>' : '') +
+    (process.env.REO_SHAREPOINT_URL ? '<p>Linked to SharePoint (read only):</p><p><button id="reoSp" style="' + btn + '">Update from SharePoint now</button></p><p class="muted">Or upload a copy instead:</p>' : '') +
     '<p><label for="reoFile"><b>Choose the workbook</b> (Reo_Digital_Planning_Board_2026.xlsx)</label><br><input type="file" id="reoFile" accept=".xlsx"></p>' +
     '<p><button id="reoGo" style="' + btn + (process.env.REO_SHAREPOINT_URL ? ';background:#fff;color:#253C5A;border:1px solid #C6C7C9' : '') + '">Import this file</button></p><p id="reoMsg" role="status"></p></section>' +
     '<script>' +
@@ -2179,7 +2286,8 @@ function loadPage() {
     ' try{var j=await send("/api/board/upload?name="+encodeURIComponent(f.name),f);if(j.ok)show("pbMsg",true,boardMsg(j.result));else show("pbMsg",false,j.error);}catch(e){show("pbMsg",false,e.message);}};' +
     'var sp=document.getElementById("spGo");if(sp)sp.onclick=async function(){document.getElementById("pbMsg").textContent="Reading from SharePoint…";' +
     ' try{var j=await send("/api/board/refresh","");if(j.ok)show("pbMsg",true,boardMsg(j.result));else show("pbMsg",false,j.error);}catch(e){show("pbMsg",false,e.message);}};' +
-    'function reoMsg(r){return "Done: "+r.entries+" entries added from "+r.weeksAdded.length+" weeks"+(r.weeksSkipped.length?" ("+r.weeksSkipped.length+" weeks already in the app, skipped)":"")+", "+r.crewNames+" staff names added."+(r.reworkNamed?" "+r.reworkNamed+" rework bars now show their panel number.":"")+(r.reworkLog?" "+r.reworkLog+" lines read from the Rework Log.":" No Rework Log tab found.")+" <a href=/board>Open the Board view</a>";}' +
+    'function eh(t){return String(t).replace(/&/g,"&amp;").replace(/</g,"&lt;");}function li(h,a){return a.length?"<br><b>"+h+"</b><br>"+a.map(eh).join("<br>"):"";}' +
+    'function reoMsg(r){return "Up to date with the workbook: "+r.added+" new, "+r.changed+" changed, "+r.removed+" removed, staff updated on "+r.crewDays+" team days, "+r.reworkLog+" Rework Log lines. <a href=/board>Open the Board</a>"+li("On the Board twice (planned in the app and in the workbook). Remove one:",r.twice)+li("Changed in the app, so left alone:",r.kept)+li("Weeks not updated:",r.skipped);}' +
     'var rs=document.getElementById("reoSp");if(rs)rs.onclick=async function(){document.getElementById("reoMsg").textContent="Reading the Reo workbook from SharePoint…";' +
     ' try{var j=await send("/api/reo/sharepoint","");if(j.ok)show("reoMsg",true,reoMsg(j.result));else show("reoMsg",false,j.error);}catch(e){show("reoMsg",false,e.message);}};' +
     'document.getElementById("reoGo").onclick=async function(){var f=document.getElementById("reoFile").files[0];if(!f){show("reoMsg",false,"Choose the file first.");return;}' +
@@ -2277,12 +2385,12 @@ const server = http.createServer(async function (req, res) {
       return;
     }
     if (url === '/api/reo/sharepoint' && req.method === 'POST') {
-      sendJson(res, 200, { ok: true, result: await importReoFromSharePoint(who) });
+      sendJson(res, 200, { ok: true, result: await importReoFromSharePoint(who, { preview: query.get('preview') === '1' }) });
       return;
     }
     if (url === '/api/reo/import' && req.method === 'POST') {
       const buf = await readBuffer(req, 60 * 1024 * 1024);
-      sendJson(res, 200, { ok: true, result: await importReoBoard(buf, who) });
+      sendJson(res, 200, { ok: true, result: await importReoBoard(buf, who, { preview: query.get('preview') === '1' }) });
       return;
     }
     if (url === '/api/requests' && req.method === 'GET') {

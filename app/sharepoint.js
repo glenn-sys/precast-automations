@@ -102,7 +102,8 @@ async function fetchBoardFile(lastModified, retried) {
 
 // Any other workbook by its SharePoint address (read only). Used for the Reo Digital Planning Board (REO_SHAREPOINT_URL).
 const foundByUrl = {};
-async function fetchFileByUrl(url, retried) {
+// Returns { unchanged: true } if it hasn't changed since lastModified.
+async function fetchFileByUrl(url, lastModified, retried) {
   if (!url) throw new Error('No SharePoint address set.');
   if (!foundByUrl[url]) foundByUrl[url] = await findFile(url);
   const f = foundByUrl[url];
@@ -110,9 +111,10 @@ async function fetchFileByUrl(url, retried) {
   try {
     meta = await graph('/drives/' + f.driveId + '/items/' + f.itemId + '?$select=id,name,lastModifiedDateTime,size');
   } catch (e) {
-    if (e.status === 404 && !retried) { delete foundByUrl[url]; return fetchFileByUrl(url, true); }
+    if (e.status === 404 && !retried) { delete foundByUrl[url]; return fetchFileByUrl(url, lastModified, true); }
     throw e;
   }
+  if (lastModified && meta.lastModifiedDateTime === lastModified) return { unchanged: true };
   const buffer = await graph('/drives/' + f.driveId + '/items/' + f.itemId + '/content', true);
   return { buffer: buffer, modified: meta.lastModifiedDateTime, name: meta.name };
 }

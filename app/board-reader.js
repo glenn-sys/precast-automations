@@ -245,15 +245,6 @@ function reworkRefOf(row, c) {
   return v && !/ hrs$/.test(v) ? v : '';
 }
 
-// What's typed around a rework bar that has no panel number on its own row.
-function nearbyText(rows, r, c) {
-  const out = [];
-  for (let i = Math.max(0, r - 3); i <= r + 3; i++) {
-    for (let k = 0; k <= 8; k++) { const v = text((rows[i] || [])[c + k]); if (v) out.push(colLetter(c + k) + (i + 1) + '=' + v); }
-  }
-  return out.join(' ').slice(0, 300);
-}
-
 function looksLikeName(s) {
   // Staff cells hold first names; skip numbers, times and headings.
   return s !== '' && /[A-Za-z]/.test(s) && !/^(staff|budget|est|actual|rework|kg|team\b)/i.test(s) && s.length <= 40;
@@ -295,11 +286,7 @@ function extractReoWeek(tabName, rows) {
         };
         const other = [nums[0], nums[1], nums[2], nums[4]].some(function (x) { return x !== null; });
         if (other) put(refOf(row, c), [nums[0], nums[1], nums[2], null, nums[4]], c);
-        if (nums[3] !== null) {
-          put(reworkRefOf(row, c) || refOf(row, c), [null, null, null, nums[3], null], other ? c + 3 : c);
-          const e = entries[entries.length - 1];
-          if (!e.ref) e.near = nearbyText(rows, r, c); // so an import can report what it couldn't name
-        }
+        if (nums[3] !== null) put(reworkRefOf(row, c) || refOf(row, c), [null, null, null, nums[3], null], other ? c + 3 : c);
       });
     }
   }

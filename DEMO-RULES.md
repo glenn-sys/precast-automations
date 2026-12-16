@@ -8,7 +8,7 @@
 - Don't stop the build waiting for an admin approval: build it switched off, ready to turn on.
 
 ## Protect Emerson's work
-- Nothing may wipe or overwrite entries made on the Plan screen. Imports only add; Production Board refreshes never touch Reo entries.
+- Nothing may wipe or overwrite entries made on the Plan screen. The workbook update only changes lines that came from the workbook, never ones planned or changed in the app (Glenn, 16 Dec). Production Board refreshes never touch Reo entries.
 - Test on `reo-demo-test` first. The live database is `reo-demo` (app setting `DB_NAME`).
 - Every change is logged in `audit_log`.
 
