@@ -35,9 +35,7 @@ const STEPS = [
     " position INT NOT NULL, name NVARCHAR(100) NOT NULL, labour_hours DECIMAL(6,2) NULL, source NVARCHAR(20) NOT NULL, created_by NVARCHAR(200) NULL," +
     " updated_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME());" +
     " CREATE INDEX ix_crew_date ON reo_crew_members (work_date)"],
-  // 15 Dec 2026: over-budget approvals. When a Ref's planned hours for the week go over the Production Board, the entries
-  // still save but show as UNAPPROVED, and a request goes to Paul. planned_hours is the week total asked for; an approval
-  // covers up to that total. status: pending, approved, declined, withdrawn (back within budget before Paul decided).
+  // 15 Dec 2026: the first version of over-budget approvals. Not used since 17 Dec (see extra_hours below); kept so past requests aren't lost.
   ["budget_requests", "CREATE TABLE budget_requests (id INT IDENTITY(1,1) PRIMARY KEY, week_monday DATE NOT NULL, dept NVARCHAR(5) NOT NULL," +
     " ref NVARCHAR(100) NOT NULL, ref_key NVARCHAR(100) NOT NULL, board_hours DECIMAL(8,2) NOT NULL, planned_hours DECIMAL(8,2) NOT NULL," +
     " reason NVARCHAR(400) NULL, status NVARCHAR(20) NOT NULL, requested_by NVARCHAR(200) NULL, requested_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()," +
@@ -57,7 +55,16 @@ const COLUMNS = [
   ["reo_plan_entries", "reo_kg", "DECIMAL(12,2) NULL"],
   // 16 Dec 2026: why a panel was reworked (a reason from rework-issues.js) and who, names separated by commas
   ["reo_plan_entries", "rework_issue", "NVARCHAR(120) NULL"],
-  ["reo_plan_entries", "rework_who", "NVARCHAR(400) NULL"]
+  ["reo_plan_entries", "rework_who", "NVARCHAR(400) NULL"],
+  // 17 Dec 2026: hours past the panel's Production Board budget, why, and what Paul said. status: pending, approved, declined
+  ["reo_plan_entries", "extra_hours", "DECIMAL(8,2) NULL"],
+  ["reo_plan_entries", "extra_reason", "NVARCHAR(400) NULL"],
+  ["reo_plan_entries", "extra_status", "NVARCHAR(20) NULL"],
+  ["reo_plan_entries", "extra_by", "NVARCHAR(200) NULL"],
+  ["reo_plan_entries", "extra_at", "DATETIME2 NULL"],
+  ["reo_plan_entries", "extra_decided_by", "NVARCHAR(200) NULL"],
+  ["reo_plan_entries", "extra_decided_at", "DATETIME2 NULL"],
+  ["reo_plan_entries", "extra_note", "NVARCHAR(400) NULL"]
 ];
 
 async function ensureSchema(pool) {

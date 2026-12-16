@@ -9,25 +9,26 @@
 //   /budget    Budget view (Paul): every panel in a week, planned vs Production Board budget, by job, Export to Excel
 //   /status    Database and Production Board status
 //   /load      Refresh the Production Board from a file or SharePoint; import history and staff from the Reo workbook
-//   /approve   Approvals (switched off 16 Dec, see APPROVALS_ON): over-budget requests. View only, until Paul enters his 4-digit PIN (APPROVER_PIN setting) on that device
+//   /approve   Approvals: extra hours waiting for Paul. View only, until Paul enters his 4-digit PIN (APPROVER_PIN setting) on that device
 // API (the screens use these; the AI agent can use the same named functions later):
 //   GET    /api/plan?week=YYYY-MM-DD           week entries + budget checks + staff
 //   GET    /api/trends?weeks=N                 trends (0 = all weeks)
 //   GET    /api/rework?weeks=N                 rework entries and totals (0 = all)
 //   GET    /api/search?week=&team=&q=          Production Board panels to pick from
 //   GET    /api/budget?week=&day=&dept=&show=  budget view (same data as /budget; /budget/export gives the Excel file)
-//   POST   /api/entries                        add an entry. With a Ref, the budget is set from the Production Board; hours = a lower share
+//   POST   /api/entries                        add an entry. With a Ref, the budget is set from the Production Board; hours = a lower share, or more with a reason
 //   POST   /api/rework                         add rework to a panel: entry_id (or ref), work_date, team_id, start, hours, issue, who[]. Never uses the budget
-//   PUT    /api/entries/:id                    change or move an entry (work_date, team_id, start). hours = a panel's share: down, or up to what's left
+//   PUT    /api/entries/:id                    change or move an entry (work_date, team_id, start). hours = a panel's total: past what's left needs a reason
 //   DELETE /api/entries/:id                    remove an entry
 //   PUT    /api/crew                           set the staff (and their labour hours) for one team on one day
 //   POST   /api/board/upload                   refresh the Production Board from an uploaded .xlsx (body = the file)
 //   POST   /api/board/refresh                  refresh the Production Board from SharePoint now
 //   POST   /api/reo/import                     make the app's copy match the Reo workbook (body = the file)
 //   POST   /api/reo/sharepoint                 the same, read straight from SharePoint (REO_SHAREPOINT_URL). ?preview=1 lists the changes without making them
-//   GET    /api/requests                       over-budget requests waiting for Paul, plus recent decisions
-//   POST   /api/requests/:id/decide            Paul approves or declines ({ decision, note, pin }); needs Paul's PIN or his signed-in device
-// Over budget (15 Dec): entries still save, but stay UNAPPROVED (red) until Paul approves on /approve with his PIN (APPROVER_PIN setting).
+//   GET    /api/extra-hours                    extra hours waiting for Paul, plus recent decisions
+//   POST   /api/extra-hours/:id/decide         Paul approves or declines ({ decision, hours, note, pin }); needs Paul's PIN or his signed-in device
+// Extra hours (17 Dec): hours past the Production Board budget are kept apart from the budget on the same entry (extra_hours), with a
+// reason. They show on the Board as not in budget until Paul approves them.
 // Every add, change and remove is written to audit_log. Nothing ever writes to a workbook.
 // The app reaches the database with its own Azure identity (no password).
 const http = require('http');
@@ -59,11 +60,6 @@ const RULES = {
   lookAheadWeeks: 8,     // ...and forward this far
   cbTeamId: 9            // Cut & Bend uses the Production Board's C&B hours; Teams 1-8 use FIX hours
 };
-
-// Over-budget approvals are switched off (Glenn, 16 Dec): the budget is locked to the Production Board now, so they were just
-// noise on the screens. Past requests stay in the database. To bring them back, set APPROVALS=on in Azure.
-const APPROVALS_ON = process.env.APPROVALS === 'on';
-RULES.approvals = APPROVALS_ON;
 
 let poolPromise = null;
 function getPool() {
@@ -257,8 +253,17 @@ function entryOut(e, week) {
     rework: e.rework_hours === null ? null : r2(e.rework_hours),
     kg: e.reo_kg === null ? null : r2(e.reo_kg),
     rework_issue: e.rework_issue || '', rework_who: e.rework_who || '',
+    extra: Number(e.extra_hours) > 0 ? r2(e.extra_hours) : null, extra_reason: e.extra_reason || '', extra_status: e.extra_status || '',
+    extra_by: e.extra_by || '', extra_at: e.extra_at || null, extra_decided_by: e.extra_decided_by || '', extra_decided_at: e.extra_decided_at || null,
+    extra_note: e.extra_note || '',
     source: e.source, created_by: e.created_by || ''
   };
+}
+const EXTRA_COLS = ' extra_hours, extra_reason, extra_status, extra_by, extra_at, extra_decided_by, extra_decided_at, extra_note,';
+
+// All the hours on an entry: its share of the budget, plus any extra.
+function allHours(e) {
+  return r2((Number(e.budget) || 0) + (Number(e.extra) || 0));
 }
 
 // A rework bar: rework hours with no budget of their own. Like the workbook, it sits on its own day, team and time, and
@@ -272,7 +277,7 @@ async function getPlannerWeek(week) {
   const r = await pool.request()
     .input('w', sql.Date, new Date(week))
     .query('SELECT id, work_date, team_id, ref, start_time, budget_hours, est_hours, actual_hours, rework_hours, reo_kg,' +
-      ' rework_issue, rework_who, source, created_by FROM reo_plan_entries WHERE week_monday = @w ORDER BY work_date, team_id, start_time, id');
+      ' rework_issue, rework_who,' + EXTRA_COLS + ' source, created_by FROM reo_plan_entries WHERE week_monday = @w ORDER BY work_date, team_id, start_time, id');
   return r.recordset.map(function (e) { return entryOut(e, week); });
 }
 
@@ -281,21 +286,21 @@ function checkKeyFor(e) {
 }
 
 // Budget check for a week: each Ref (per FIX / C&B) planned total vs the Production Board.
-// Over budget on a Ref planned on the Plan screen needs Paul's approval (15 Dec): it stays UNAPPROVED (status 'over',
-// needsApproval) until Paul approves, then shows as 'approved'. Weeks loaded from the workbook (history) aren't asked about.
+// Extra hours make a panel 'over' until Paul has approved them all, then 'approved'.
 async function checkWeek(week, entries) {
   if (!entries) entries = await getPlannerWeek(week);
   const board = await getBoard();
-  const requests = APPROVALS_ON ? await getLatestRequests(week) : {};
   const groups = {};
   const order = [];
   entries.forEach(function (e) {
     if (isRework(e)) return; // nothing to check against the budget
     const gk = checkKeyFor(e);
-    if (!groups[gk]) { groups[gk] = { key: gk, dept: e.dept, ref: e.ref, planned: 0, where: [], screen: false }; order.push(gk); }
-    groups[gk].planned += Number(e.budget) || 0;
-    groups[gk].where.push({ id: e.id, day: e.day, team_id: e.team_id, budget: e.budget });
-    if (e.source === 'screen') groups[gk].screen = true;
+    if (!groups[gk]) { groups[gk] = { key: gk, dept: e.dept, ref: e.ref, planned: 0, where: [], extra: 0, waiting: 0, declined: 0 }; order.push(gk); }
+    groups[gk].planned += allHours(e);
+    groups[gk].where.push({ id: e.id, day: e.day, team_id: e.team_id, budget: allHours(e) });
+    groups[gk].extra += e.extra || 0;
+    if (e.extra && e.extra_status === 'pending') groups[gk].waiting += e.extra;
+    if (e.extra && e.extra_status === 'declined') groups[gk].declined += e.extra;
   });
   const checks = {};
   const counts = { match: 0, over: 0, under: 0, notfound: 0, noref: 0, approved: 0, unapproved: 0 };
@@ -314,151 +319,104 @@ async function checkWeek(week, entries) {
         if (Math.abs(g.diff) <= RULES.matchTolerance) { g.status = 'match'; g.label = 'Matches budget'; }
         else if (g.diff > 0) { g.status = 'over'; g.label = 'Over by ' + g.diff + ' hrs'; }
         else { g.status = 'under'; g.label = 'Under by ' + r2(-g.diff) + ' hrs'; }
-        if (APPROVALS_ON && g.status === 'over' && (g.screen || week >= APPROVALS_FROM)) applyApproval(g, requests[g.dept + '|' + refKey(g.ref)]);
+        if (g.extra > 0) extraCheck(g);
       }
     }
     counts[g.status]++;
-    if (g.needsApproval) counts.unapproved++;
+    if (g.waiting > 0) counts.unapproved++;
     checks[gk] = g;
   });
   return { checks: checks, counts: counts };
 }
 
-// Sets an over-budget Ref's approval state from its latest request.
-function applyApproval(g, req) {
-  g.request = req ? { id: req.id, status: req.status, planned: req.planned, reason: req.reason, note: req.note, decided_by: req.decided_by } : null;
-  if (req && req.status === 'approved' && g.planned <= req.planned + RULES.matchTolerance) {
-    g.status = 'approved';
-    g.label = 'Approved over budget (+' + g.diff + ' hrs, ' + (req.decided_by || 'Paul') + ')';
-    return;
-  }
-  g.needsApproval = true;
-  if (req && req.status === 'declined') {
-    g.approval = 'declined';
-    g.label = 'DECLINED by ' + (req.decided_by || 'Paul') + ': over by ' + g.diff + ' hrs';
-  } else if (req && req.status === 'approved') {
-    g.approval = 'pending';
-    g.label = 'UNAPPROVED: over by ' + g.diff + ' hrs (approved up to ' + req.planned + ')';
-  } else {
-    g.approval = 'pending';
-    g.label = 'UNAPPROVED: over by ' + g.diff + ' hrs';
-  }
+// A panel with extra hours reads as over budget even when the rest of it is planned in another week.
+function extraCheck(g) {
+  g.extra = r2(g.extra); g.waiting = r2(g.waiting); g.declined = r2(g.declined);
+  g.diff = Math.max(g.diff, g.extra);
+  g.status = g.waiting || g.declined ? 'over' : 'approved';
+  g.label = g.waiting ? 'Not in budget: ' + g.waiting + ' hrs waiting for ' + APPROVER_NAME
+    : g.declined ? 'Not in budget: ' + g.declined + ' hrs declined by ' + APPROVER_NAME
+      : 'Over by ' + g.extra + ' hrs, approved by ' + APPROVER_NAME;
 }
 
-// ---------- over-budget approvals (Paul) ----------
+// ---------- extra hours: past the Production Board budget, for Paul to approve (Glenn, 17 Dec) ----------
 const APPROVER_NAME = process.env.APPROVER_NAME || 'Paul';
-// From this week on, every overspend goes to Paul, whether planned in the app or in the Reo workbook (Glenn, 15 Dec).
-// Earlier weeks are history: shown red, never asked about.
-const APPROVALS_FROM = process.env.APPROVALS_FROM || '2026-12-14';
+const NO_EXTRA = { extra: null, extra_reason: '', extra_status: '', extra_by: '', extra_at: null, extra_decided_by: '', extra_decided_at: null, extra_note: '' };
 
-// Named function: make sure every overspend from APPROVALS_FROM on has a request, and withdraw ones back within budget.
-// Runs after a workbook import, after each Production Board refresh, and when the app starts.
-async function syncAllRequests(who) {
-  const weeks = (await getPlannerWeeks()).filter(function (w) { return w >= APPROVALS_FROM; });
-  let checked = 0;
-  for (let i = 0; i < weeks.length; i++) {
-    const seen = {};
-    const entries = await getPlannerWeek(weeks[i]);
-    for (let j = 0; j < entries.length; j++) {
-      const e = entries[j];
-      const k = e.dept + '|' + refKey(e.ref);
-      if (!e.ref || seen[k]) continue;
-      seen[k] = true;
-      await syncBudgetRequest(weeks[i], e.dept, e.ref, who, null, false);
-      checked++;
+// Splits the hours asked for: what fits the budget, and the rest as extra.
+function splitHours(asked, room, ref) {
+  const n = Number(asked);
+  if (isNaN(n) || r2(n) <= 0) throw new Error('Hours must be a number above 0. To take ' + ref + ' off, remove it.');
+  const budget = r2(Math.min(r2(n), Math.max(0, room)));
+  return { budget: budget, extra: r2(r2(n) - budget) };
+}
+
+// The extra hours to save on an entry. New, raised or re-explained hours go (back) to Paul; lowering hours he approved keeps his approval.
+function extraFor(before, extra, reason, who, ref, room) {
+  if (!(extra > 0)) return NO_EXTRA;
+  const was = before && before.extra > 0 ? before : null;
+  const why = String(reason || '').trim().slice(0, 400) || (was ? was.extra_reason : '');
+  if (why.length < 4) {
+    const e = new Error(ref + ' only has ' + r2(Math.max(0, room)) + ' hrs left on its Production Board budget. Say why the extra ' + extra + ' hrs are needed.');
+    e.over = extra; // tells the screen to ask for the reason
+    throw e;
+  }
+  if (was && ((was.extra_status === 'approved' && extra <= was.extra) || (extra === was.extra && why === was.extra_reason))) {
+    const keep = {};
+    Object.keys(NO_EXTRA).forEach(function (k) { keep[k] = was[k]; });
+    keep.extra = extra;
+    return keep;
+  }
+  return Object.assign({}, NO_EXTRA, { extra: extra, extra_reason: why, extra_status: 'pending', extra_by: who, extra_at: new Date() });
+}
+
+function extraInputs(rq, n) {
+  return rq.input('x', sql.Decimal(8, 2), n.extra).input('xr', sql.NVarChar(400), n.extra_reason || null).input('xs', sql.NVarChar(20), n.extra_status || null)
+    .input('xby', sql.NVarChar(200), n.extra_by || null).input('xat', sql.DateTime2, n.extra_at)
+    .input('xdb', sql.NVarChar(200), n.extra_decided_by || null).input('xda', sql.DateTime2, n.extra_decided_at).input('xn', sql.NVarChar(400), n.extra_note || null);
+}
+
+async function extraEntries() {
+  const pool = await getPool();
+  return (await pool.request().query('SELECT id, week_monday, work_date, team_id, ref, start_time, budget_hours, est_hours, actual_hours, rework_hours, reo_kg,' +
+    ' rework_issue, rework_who,' + EXTRA_COLS + ' source, created_by FROM reo_plan_entries WHERE extra_hours > 0 ORDER BY work_date, id')).recordset
+    .map(function (e) { return entryOut(e, isoDate(e.week_monday)); });
+}
+
+// When budget frees up on a panel (hours taken off elsewhere, or the Production Board raised), its extra hours move into the budget.
+async function settleExtras(who) {
+  const board = await getBoard();
+  const list = await extraEntries();
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i];
+    const key = refKey(e.ref);
+    const b = boardBudget(board, key, e.dept, addDays(e.work_date, -e.day));
+    if (!b) continue;
+    const pl = placedFor(await getPlacedRange(addDays(b.cast, -PLACED_BEFORE), addDays(b.cast, PLACED_AFTER)), e.dept, key, b, board, e.id);
+    const free = r2(b.hrs - pl.hrs - (e.budget || 0));
+    if (free <= 0) continue;
+    const move = Math.min(free, e.extra);
+    const after = Object.assign({}, e, move < e.extra ? { extra: r2(e.extra - move) } : NO_EXTRA, { budget: r2((e.budget || 0) + move) });
+    after.kg = sharedKg(e, b, pl, after.budget);
+    const pool = await getPool();
+    const tx = new sql.Transaction(pool);
+    await tx.begin();
+    try {
+      await extraInputs(new sql.Request(tx).input('id', sql.Int, e.id).input('b', sql.Decimal(8, 2), after.budget).input('kg', sql.Decimal(12, 2), after.kg), after)
+        .query('UPDATE reo_plan_entries SET budget_hours = @b, reo_kg = @kg, ' + EXTRA_SET + ' WHERE id = @id');
+      await writeAudit(tx, who, e.id, e, after);
+      await tx.commit();
+    } catch (err) {
+      try { await tx.rollback(); } catch (e2) { /* already rolled back */ }
+      throw err;
     }
   }
-  return { weeks: weeks.length, refsChecked: checked };
 }
+const EXTRA_SET = 'extra_hours = @x, extra_reason = @xr, extra_status = @xs, extra_by = @xby, extra_at = @xat, extra_decided_by = @xdb, extra_decided_at = @xda, extra_note = @xn';
 
-async function syncAllQuietly(who) {
-  if (!APPROVALS_ON) return null;
-  try { return await syncAllRequests(who); } catch (e) { console.error('Approval requests not updated:', e.message); return null; }
-}
-
-function reqOut(x) {
-  return {
-    id: x.id, week: isoDate(x.week_monday), dept: x.dept, ref: x.ref, key: x.ref_key, board: r2(x.board_hours), planned: r2(x.planned_hours),
-    extra: r2(x.planned_hours - x.board_hours), reason: x.reason || '', status: x.status, requested_by: x.requested_by || '',
-    requested_at: x.requested_at, updated_at: x.updated_at, decided_by: x.decided_by || '', decided_at: x.decided_at, note: x.decision_note || ''
-  };
-}
-
-// Latest request for each Ref (dept|REF) in a week.
-async function getLatestRequests(week) {
-  const pool = await getPool();
-  const r = await pool.request().input('w', sql.Date, new Date(week)).query('SELECT * FROM budget_requests WHERE week_monday = @w ORDER BY id');
-  const out = {};
-  r.recordset.forEach(function (x) { out[x.dept + '|' + x.ref_key] = reqOut(x); });
-  return out;
-}
-
-async function writeReqAudit(who, id, before, after) {
-  const pool = await getPool();
-  await new sql.Request(pool)
-    .input('who', sql.NVarChar(200), who)
-    .input('id', sql.NVarChar(100), String(id))
-    .input('before', sql.NVarChar(sql.MAX), before ? JSON.stringify(before) : null)
-    .input('after', sql.NVarChar(sql.MAX), after ? JSON.stringify(after) : null)
-    .query("INSERT INTO audit_log (who, table_name, record_id, before_json, after_json) VALUES (@who, 'budget_requests', @id, @before, @after)");
-}
-
-// Named function: after an entry is added, changed or removed, keep Paul's request for that Ref up to date.
-// Over budget and nothing pending: a new request. Pending: its hours (and reason, if given) are updated.
-// Back within budget: a pending request is withdrawn. A decline stands until the hours or the reason change.
-async function syncBudgetRequest(week, dept, ref, who, reason, budgetChanged) {
-  if (!ref) return null;
-  const key = refKey(ref);
-  const b = boardBudget(await getBoard(), key, dept, week);
-  if (!b) return null;
-  let planned = 0;
-  (await getPlannerWeek(week)).forEach(function (e) { if (e.dept === dept && refKey(e.ref) === key) planned += Number(e.budget) || 0; });
-  planned = r2(planned);
-  const over = planned - b.hrs > RULES.matchTolerance;
-  const latest = (await getLatestRequests(week))[dept + '|' + key];
-  const pool = await getPool();
-  const why = String(reason || '').trim().slice(0, 400);
-  if (!over) {
-    if (latest && latest.status === 'pending') {
-      await pool.request().input('id', sql.Int, latest.id)
-        .query("UPDATE budget_requests SET status = 'withdrawn', decided_by = 'Reo Planner', decided_at = SYSUTCDATETIME()," +
-          " decision_note = 'Back within budget', updated_at = SYSUTCDATETIME() WHERE id = @id");
-      await writeReqAudit(who, latest.id, latest, Object.assign({}, latest, { status: 'withdrawn' }));
-    }
-    return null;
-  }
-  if (latest && latest.status === 'pending') {
-    if (!why && latest.planned === planned && latest.board === b.hrs) return { id: latest.id, status: 'pending', extra: r2(planned - b.hrs) };
-    await pool.request().input('id', sql.Int, latest.id).input('p', sql.Decimal(8, 2), planned).input('b', sql.Decimal(8, 2), b.hrs)
-      .input('why', sql.NVarChar(400), why || null).input('who', sql.NVarChar(200), who)
-      .query('UPDATE budget_requests SET planned_hours = @p, board_hours = @b, reason = COALESCE(@why, reason), requested_by = @who,' +
-        ' updated_at = SYSUTCDATETIME() WHERE id = @id');
-    const after = Object.assign({}, latest, { planned: planned, board: b.hrs, reason: why || latest.reason });
-    await writeReqAudit(who, latest.id, latest, after);
-    return { id: latest.id, status: 'pending', extra: r2(planned - b.hrs) };
-  }
-  if (latest && latest.status === 'approved' && planned <= latest.planned + RULES.matchTolerance) return { id: latest.id, status: 'approved' };
-  if (latest && latest.status === 'declined' && !budgetChanged && !why) return { id: latest.id, status: 'declined' };
-  const r = await pool.request()
-    .input('w', sql.Date, new Date(week)).input('dept', sql.NVarChar(5), dept).input('ref', sql.NVarChar(100), ref)
-    .input('key', sql.NVarChar(100), key).input('b', sql.Decimal(8, 2), b.hrs).input('p', sql.Decimal(8, 2), planned)
-    .input('why', sql.NVarChar(400), why || null).input('who', sql.NVarChar(200), who)
-    .query("INSERT INTO budget_requests (week_monday, dept, ref, ref_key, board_hours, planned_hours, reason, status, requested_by)" +
-      " OUTPUT INSERTED.id VALUES (@w, @dept, @ref, @key, @b, @p, @why, 'pending', @who)");
-  const id = r.recordset[0].id;
-  await writeReqAudit(who, id, null, { id: id, week: week, dept: dept, ref: ref, board: b.hrs, planned: planned, reason: why, status: 'pending' });
-  return { id: id, status: 'pending', extra: r2(planned - b.hrs) };
-}
-
-// Runs the sync without ever failing the save it follows (the entry is already saved and logged).
-async function syncAfterSave(week, dept, ref, who, reason, budgetChanged) {
-  if (!APPROVALS_ON) return null;
-  try {
-    return await syncBudgetRequest(week, dept, ref, who, reason, budgetChanged);
-  } catch (e) {
-    console.error('Approval request not updated:', e.message);
-    return { status: 'error', error: e.message };
-  }
+// Never fails the save it follows (that's already saved and logged).
+async function settleQuietly(who) {
+  try { await settleExtras(who); } catch (e) { console.error('Extra hours not settled:', e.message); }
 }
 
 // Paul approves with a 4-digit PIN (Glenn, 15 Dec). The PIN lives only in the app setting APPROVER_PIN (set in Azure,
@@ -477,7 +435,7 @@ function same(a, b) {
 
 // Checks a PIN typed in; counts wrong tries.
 function checkPin(pin) {
-  if (!approverPin()) throw new Error('Approvals are not switched on yet: the APPROVER_PIN setting hasn\'t been added in Azure.');
+  if (!approverPin()) throw new Error(APPROVER_NAME + ' can\'t approve yet: the APPROVER_PIN setting hasn\'t been added in Azure.');
   if (Date.now() < PIN_LOCK.until) throw new Error('Too many wrong PINs. Try again in 15 minutes.');
   if (same(String(pin || '').trim(), approverPin())) { PIN_LOCK.wrong = 0; return true; }
   PIN_LOCK.wrong++;
@@ -498,42 +456,53 @@ function cookieToken(req) {
   return m ? m[1] : '';
 }
 
-// Named function: requests waiting for Paul, plus the latest decisions.
-async function getRequests() {
-  const pool = await getPool();
-  const p = await pool.request().query("SELECT * FROM budget_requests WHERE status = 'pending' ORDER BY week_monday, requested_at");
-  const d = await pool.request().query("SELECT TOP 30 * FROM budget_requests WHERE status <> 'pending' ORDER BY COALESCE(decided_at, updated_at) DESC");
-  const pending = p.recordset.map(reqOut);
-  // Where each pending Ref is planned (days and teams), so Paul can see it on the Board
-  const weeks = {};
-  for (let i = 0; i < pending.length; i++) {
-    const q = pending[i];
-    if (!weeks[q.week]) weeks[q.week] = await getPlannerWeek(q.week);
-    q.where = weeks[q.week].filter(function (e) { return e.dept === q.dept && refKey(e.ref) === q.key; })
-      .map(function (e) { return { day: e.day, team_id: e.team_id, budget: e.budget, id: e.id }; });
-  }
-  return { pending: pending, decided: d.recordset.map(reqOut) };
+// Named function: extra hours waiting for Paul, plus the latest decisions.
+async function getExtraHours() {
+  const board = await getBoard();
+  const list = (await extraEntries()).map(function (e) {
+    const week = addDays(e.work_date, -e.day);
+    const b = boardBudget(board, refKey(e.ref), e.dept, week);
+    return Object.assign({ week: week, job: b ? b.job : '', cast: b ? b.cast : '', board: b ? b.hrs : null }, e);
+  });
+  const when = function (e) { return new Date(e.extra_decided_at).getTime(); };
+  return {
+    waiting: list.filter(function (e) { return e.extra_status === 'pending'; }),
+    decided: list.filter(function (e) { return e.extra_status !== 'pending'; }).sort(function (a, b) { return when(b) - when(a); }).slice(0, 30)
+  };
 }
 
-// Named function: Paul approves or declines a pending request. Only his key can do this.
-async function decideRequest(id, decision, note, cred) {
-  if (!APPROVALS_ON) throw new Error('Approvals are switched off.');
+// How many are waiting, for the menu.
+let waitingCount = 0;
+async function countWaiting() {
+  try {
+    const pool = await getPool();
+    waitingCount = (await pool.request().query("SELECT COUNT(*) AS n FROM reo_plan_entries WHERE extra_hours > 0 AND extra_status = 'pending'")).recordset[0].n;
+  } catch (e) { console.error('Waiting approvals not counted:', e.message); }
+}
+
+// Named function: Paul approves or declines extra hours. Only his PIN can do this. hours: what he was looking at, so a change
+// made since can't be approved by mistake.
+async function decideExtra(id, decision, hours, note, cred) {
   if (!isApprover(cred)) throw new Error('Only ' + APPROVER_NAME + ' can approve or decline: enter the PIN first.');
   if (decision !== 'approve' && decision !== 'decline') throw new Error('Choose approve or decline.');
   const pool = await getPool();
-  const r = await pool.request().input('id', sql.Int, id).query('SELECT * FROM budget_requests WHERE id = @id');
-  if (!r.recordset.length) throw new Error('That request no longer exists.');
-  const before = reqOut(r.recordset[0]);
-  if (before.status !== 'pending') throw new Error('That request has already been ' + before.status + '.');
-  const status = decision === 'approve' ? 'approved' : 'declined';
-  const why = String(note || '').trim().slice(0, 400);
-  await pool.request().input('id', sql.Int, id).input('s', sql.NVarChar(20), status).input('who', sql.NVarChar(200), APPROVER_NAME)
-    .input('note', sql.NVarChar(400), why || null)
-    .query('UPDATE budget_requests SET status = @s, decided_by = @who, decided_at = SYSUTCDATETIME(), decision_note = @note,' +
-      " updated_at = SYSUTCDATETIME() WHERE id = @id AND status = 'pending'");
-  const after = Object.assign({}, before, { status: status, decided_by: APPROVER_NAME, note: why });
-  await writeReqAudit(APPROVER_NAME, id, before, after);
-  return after;
+  const before = await getEntry(pool, id);
+  if (!before || !before.extra) throw new Error('Those extra hours have been taken off since.');
+  if (before.extra_status !== 'pending') throw new Error('Those hours have already been ' + before.extra_status + '.');
+  if (isBlank(hours) || r2(hours) !== before.extra) throw new Error(before.ref + ' has changed to ' + before.extra + ' extra hrs since you opened this page. Check it and choose again.');
+  const after = Object.assign({}, before, { extra_status: decision === 'approve' ? 'approved' : 'declined', extra_decided_by: APPROVER_NAME,
+    extra_decided_at: new Date(), extra_note: String(note || '').trim().slice(0, 400) });
+  const tx = new sql.Transaction(pool);
+  await tx.begin();
+  try {
+    await extraInputs(new sql.Request(tx).input('id', sql.Int, id), after).query('UPDATE reo_plan_entries SET ' + EXTRA_SET + ' WHERE id = @id');
+    await writeAudit(tx, APPROVER_NAME, id, before, after);
+    await tx.commit();
+    return after;
+  } catch (e) {
+    try { await tx.rollback(); } catch (e2) { /* already rolled back */ }
+    throw e;
+  }
 }
 
 async function getPlan(week) {
@@ -556,13 +525,13 @@ const PLACED_AFTER = 14;
 async function getPlacedRange(from, to) {
   const pool = await getPool();
   const r = await pool.request().input('f', sql.Date, new Date(from)).input('t', sql.Date, new Date(to))
-    .query('SELECT id, work_date, team_id, ref, budget_hours, reo_kg FROM reo_plan_entries WHERE ref IS NOT NULL AND work_date >= @f AND work_date <= @t' +
+    .query('SELECT id, work_date, team_id, ref, budget_hours, extra_hours, reo_kg FROM reo_plan_entries WHERE ref IS NOT NULL AND work_date >= @f AND work_date <= @t' +
       ' AND (budget_hours IS NOT NULL OR ISNULL(rework_hours, 0) = 0) ORDER BY work_date, id');
   const by = {};
   r.recordset.forEach(function (x) {
     const k = deptOf(x.team_id) + '|' + refKey(x.ref);
     if (!by[k]) by[k] = [];
-    by[k].push({ id: x.id, date: isoDate(x.work_date), team_id: x.team_id, hrs: Number(x.budget_hours) || 0, kg: Number(x.reo_kg) || 0 });
+    by[k].push({ id: x.id, date: isoDate(x.work_date), team_id: x.team_id, hrs: Number(x.budget_hours) || 0, extra: Number(x.extra_hours) || 0, kg: Number(x.reo_kg) || 0 });
   });
   return by;
 }
@@ -587,9 +556,9 @@ function placedFor(by, dept, key, b, board, exceptId) {
 }
 
 function placedText(list, teamNames) {
-  const withHrs = list.filter(function (x) { return x.hrs > 0; }); // leaves out Est-only lines from the workbook
+  const withHrs = list.filter(function (x) { return x.hrs + x.extra > 0; }); // leaves out Est-only lines from the workbook
   return (withHrs.length ? withHrs : list).map(function (x) {
-    return castLabel(x.date) + ' ' + (teamNames[x.team_id] || '') + ' (' + r2(x.hrs) + ' hrs)';
+    return castLabel(x.date) + ' ' + (teamNames[x.team_id] || '') + ' (' + (x.extra > 0 ? r2(x.hrs + x.extra) + ' hrs, ' + r2(x.extra) + ' not in budget)' : r2(x.hrs) + ' hrs)');
   }).join(', ');
 }
 
@@ -610,14 +579,6 @@ async function getTeamNames() {
 // Nothing left to plan? A panel with no hours on the Production Board can still go in once, with a budget of 0.
 function allPlaced(boardHrs, pl) {
   return boardHrs > 0 ? r2(boardHrs - pl.hrs) <= RULES.matchTolerance : pl.list.length > 0;
-}
-
-// One cage, one budget: the hours asked for can be lower than what's left (to share it), never higher.
-function panelHours(asked, left, ref) {
-  const n = Number(asked);
-  if (isNaN(n) || r2(n) <= 0) throw new Error('Hours must be a number above 0. To take ' + ref + ' off, remove it.');
-  if (r2(n) > left) throw new Error(ref + ' only has ' + Math.max(0, left) + ' hrs left on its Production Board budget, so it can\'t have ' + r2(n) + '.');
-  return r2(n);
 }
 
 // Outside these dates a panel wouldn't be counted as placed, so it could be planned twice.
@@ -689,10 +650,10 @@ async function searchBoard(week, teamId, q) {
 const STATUS_ORDER = { notfound: 0, noref: 1, over: 2, approved: 3, under: 4, match: 5 };
 const PROBLEMS = ['over', 'notfound', 'noref'];
 const SHOW_OPTIONS = [
-  ['all', 'All panels'], ['problems', 'Problems only (over, not on board, no Ref)'], ['over', APPROVALS_ON ? 'Over budget (not approved yet)' : 'Over budget'],
+  ['all', 'All panels'], ['problems', 'Problems only (over, not on board, no Ref)'], ['over', 'Over budget (not approved)'],
   ['approved', 'Approved over budget'],
   ['under', 'Under budget'], ['notfound', 'Not on the Production Board'], ['noref', 'No Ref yet'], ['match', 'Matches budget']
-].filter(function (o) { return APPROVALS_ON || o[0] !== 'approved'; });
+];
 
 function cleanBudgetFilters(f) {
   f = f || {};
@@ -860,7 +821,7 @@ function cleanNumbers(d) {
 async function getEntry(pool, id) {
   const r = await pool.request().input('id', sql.Int, id).query(
     'SELECT id, week_monday, work_date, team_id, ref, start_time, budget_hours, est_hours, actual_hours, rework_hours, reo_kg,' +
-    ' rework_issue, rework_who, source, created_by FROM reo_plan_entries WHERE id = @id');
+    ' rework_issue, rework_who,' + EXTRA_COLS + ' source, created_by FROM reo_plan_entries WHERE id = @id');
   if (r.recordset.length === 0) return null;
   const e = r.recordset[0];
   return entryOut(e, isoDate(e.week_monday));
@@ -877,6 +838,7 @@ async function addEntry(d, who) {
   const ref = String(d.ref || '').trim();
   const dept = deptOf(teamId);
   let itemId = null;
+  let extra = NO_EXTRA;
   if (ref !== '') {
     // The budget is never typed: it is what the Production Board has for this panel, less what's already placed.
     // d.hours can be lower, to share the cage with another team or day. Any budget sent is ignored.
@@ -891,19 +853,23 @@ async function addEntry(d, who) {
     checkWindow(ref, b, date);
     const pl = placedFor(await getPlacedRange(from, to), dept, key, b, board);
     const left = r2(b.hrs - pl.hrs);
-    if (allPlaced(b.hrs, pl)) {
+    const full = allPlaced(b.hrs, pl);
+    if (full && (isBlank(d.hours) || isBlank(d.reason))) {
       throw new Error(ref + ' is already planned: ' + placedText(pl.list, await getTeamNames()) + '. Its budget is ' + b.hrs + ' hrs' +
         (b.hrs > 0 ? ' and it is all used' : '') + '. Remove it there first to move it.');
     }
-    n.budget = isBlank(d.hours) ? Math.max(0, left) : panelHours(d.hours, left, ref);
-    if (n.kg === null) n.kg = panelKg(b, pl, n.budget);
+    const room = full ? 0 : Math.max(0, left);
+    const share = isBlank(d.hours) ? { budget: room, extra: 0 } : splitHours(d.hours, room, ref);
+    n.budget = share.budget;
+    extra = extraFor(null, share.extra, d.reason, who, ref, room);
+    if (n.kg === null && !(full && b.hrs > 0)) n.kg = panelKg(b, pl, n.budget);
   }
   if (n.budget === null) throw new Error('Budget hours are needed.');
   const pool = await getPool();
   const tx = new sql.Transaction(pool);
   await tx.begin();
   try {
-    const r = await new sql.Request(tx)
+    const r = await extraInputs(new sql.Request(tx), extra)
       .input('w', sql.Date, new Date(week))
       .input('d', sql.Date, new Date(addDays(week, day)))
       .input('t', sql.Int, teamId)
@@ -917,13 +883,12 @@ async function addEntry(d, who) {
       .input('rw', sql.Decimal(8, 2), n.rework)
       .input('kg', sql.Decimal(12, 2), n.kg)
       .query("INSERT INTO reo_plan_entries (week_monday, work_date, team_id, ref, budget_hours, production_item_id, source, created_by," +
-        " start_time, est_hours, actual_hours, rework_hours, reo_kg) OUTPUT INSERTED.id" +
-        " VALUES (@w, @d, @t, @ref, @b, @item, 'screen', @who, @start, @est, @act, @rw, @kg)");
+        " start_time, est_hours, actual_hours, rework_hours, reo_kg, extra_hours, extra_reason, extra_status, extra_by, extra_at) OUTPUT INSERTED.id" +
+        " VALUES (@w, @d, @t, @ref, @b, @item, 'screen', @who, @start, @est, @act, @rw, @kg, @x, @xr, @xs, @xby, @xat)");
     const id = r.recordset[0].id;
-    const after = { id: id, week: week, day: day, team_id: teamId, ref: ref, start: n.start, budget: n.budget, est: n.est, actual: n.actual, rework: n.rework, kg: n.kg };
+    const after = Object.assign({ id: id, week: week, day: day, team_id: teamId, ref: ref, start: n.start, budget: n.budget, est: n.est, actual: n.actual, rework: n.rework, kg: n.kg }, extra);
     await writeAudit(tx, who, id, null, after);
     await tx.commit();
-    after.request = await syncAfterSave(week, dept, ref, who, d.reason, true);
     return after;
   } catch (e) {
     try { await tx.rollback(); } catch (e2) { /* already rolled back */ }
@@ -1013,25 +978,30 @@ async function addRework(d, who) {
   }
 }
 
-// Sharing a cage: a panel's hours can go down, or up only as far as what's left on its budget.
-async function shareHours(before, d, n) {
-  const week = addDays(before.work_date, -before.day);
+// KG moves with the hours, unless someone typed their own.
+function sharedKg(before, b, pl, hrs) {
+  if (before.kg === null) return before.budget ? null : panelKg(b, pl, hrs);
+  const auto = panelKg(b, pl, before.budget || 0);
+  return auto !== null && Math.abs(auto - before.kg) <= 0.05 ? panelKg(b, pl, hrs) : before.kg;
+}
+
+// The most hours an entry can have within the budget: what's left on the panel, not counting itself. Never less than it has now
+// (a line from the workbook can already be over, or the board's hours were cut).
+function roomFor(before, board, by) {
   const key = refKey(before.ref);
-  const board = await getBoard();
-  const b = boardBudget(board, key, before.dept, week);
-  const was = before.budget || 0;
-  let pl = null;
-  let left = 0;
-  if (b) {
-    pl = placedFor(await getPlacedRange(addDays(b.cast, -PLACED_BEFORE), addDays(b.cast, PLACED_AFTER)), before.dept, key, b, board, before.id);
-    left = r2(b.hrs - pl.hrs);
-  }
-  // Going down is always allowed, even if it's still over (a line from the workbook, or the board's hours were cut)
-  n.budget = panelHours(d.hours, Math.max(left, was), before.ref);
-  // Move the KG with the hours, unless someone typed their own
-  if (!b || n.budget === before.budget || before.kg === null || n.kg !== before.kg) return;
-  const auto = panelKg(b, pl, was);
-  if (auto !== null && Math.abs(auto - before.kg) <= 0.05) n.kg = panelKg(b, pl, n.budget);
+  const b = boardBudget(board, key, before.dept, addDays(before.work_date, -before.day));
+  if (!b) return { room: before.budget || 0, b: null, pl: null };
+  const pl = placedFor(by, before.dept, key, b, board, before.id);
+  return { room: Math.max(r2(b.hrs - pl.hrs), before.budget || 0), b: b, pl: pl };
+}
+
+// Changing a panel's hours: down, or up to what's left on its budget. Anything past that is extra. Returns the split.
+async function shareHours(before, d, n) {
+  const r = roomFor(before, await getBoard(), await getPlacedRange(addDays(before.work_date, -120), addDays(before.work_date, 120)));
+  const share = splitHours(d.hours, r.room, before.ref);
+  n.budget = share.budget;
+  if (r.b && n.budget !== before.budget && n.kg === before.kg) n.kg = sharedKg(before, r.b, r.pl, n.budget);
+  return { extra: share.extra, room: r.room };
 }
 
 // Moving an entry: the same hours on another day or team. Returns where it's going (the same place if it isn't moving).
@@ -1075,13 +1045,16 @@ async function updateEntry(id, d, who) {
     n.rework = reworkHours(merged.rework);
     if (d.issue !== undefined) n.rework_issue = cleanReason(d.issue, before.rework_issue);
     if (d.who !== undefined) n.rework_who = cleanWho(d.who);
-  } else if (before.ref && !isBlank(d.hours)) await shareHours(before, d, n);
+  }
+  let share = { extra: before.extra || 0, room: before.budget || 0 };
+  if (before.ref && !rework && !isBlank(d.hours)) share = await shareHours(before, d, n);
+  const extra = extraFor(before, share.extra, d.reason, who, before.ref, share.room);
   if (!before.ref && !rework && n.budget === null) throw new Error('Budget hours are needed.');
   const to = await moveTo(before, d);
   const tx = new sql.Transaction(pool);
   await tx.begin();
   try {
-    await new sql.Request(tx)
+    await extraInputs(new sql.Request(tx), extra)
       .input('id', sql.Int, id)
       .input('b', sql.Decimal(8, 2), n.budget)
       .input('start', sql.Time(0), timeValue(n.start))
@@ -1096,13 +1069,11 @@ async function updateEntry(id, d, who) {
       .input('names', sql.NVarChar(400), n.rework_who || null)
       .query('UPDATE reo_plan_entries SET budget_hours = @b, start_time = @start, est_hours = @est, actual_hours = @act,' +
         ' rework_hours = @rw, reo_kg = @kg, week_monday = @w, work_date = @d, team_id = @t,' +
-        ' rework_issue = @issue, rework_who = @names WHERE id = @id');
-    const after = Object.assign({}, before, n, { work_date: to.date, day: dayDiff(to.date, to.week), team_id: to.teamId, dept: deptOf(to.teamId), week: to.week });
+        ' rework_issue = @issue, rework_who = @names, ' + EXTRA_SET + ' WHERE id = @id');
+    const after = Object.assign({}, before, n, extra, { work_date: to.date, day: dayDiff(to.date, to.week), team_id: to.teamId, dept: deptOf(to.teamId), week: to.week });
     await writeAudit(tx, who, id, before, after);
     await tx.commit();
-    const week = isoDate(addDays(before.work_date, -before.day));
-    after.request = await syncAfterSave(week, before.dept, before.ref, who, d.reason, n.budget !== before.budget);
-    if (to.week !== week) after.request = await syncAfterSave(to.week, after.dept, before.ref, who, d.reason, true);
+    await settleQuietly(who);
     return after;
   } catch (e) {
     try { await tx.rollback(); } catch (e2) { /* already rolled back */ }
@@ -1120,7 +1091,7 @@ async function deleteEntry(id, who) {
     await new sql.Request(tx).input('id', sql.Int, id).query('DELETE FROM reo_plan_entries WHERE id = @id');
     await writeAudit(tx, who, id, before, null);
     await tx.commit();
-    await syncAfterSave(isoDate(addDays(before.work_date, -before.day)), before.dept, before.ref, who, null, true);
+    await settleQuietly(who);
     return { removed: id };
   } catch (e) {
     try { await tx.rollback(); } catch (e2) { /* already rolled back */ }
@@ -1204,6 +1175,7 @@ async function syncBoardRun(buffer, meta, who) {
           " note = LEFT(note + ' · ' + @note, 400) WHERE id = @id");
       await tx.commit();
       boardCache = null;
+      await oneAtATime(function () { return settleQuietly('Production Board'); });
       return { panels: out.items.length, flagged: out.issues.length, added: counts.added, changed: counts.changed };
     } catch (e) {
       try { await tx.rollback(); } catch (e2) { /* already rolled back */ }
@@ -1541,7 +1513,7 @@ async function followReo(book, log, who, preview) {
       .input('after', sql.NVarChar(sql.MAX), JSON.stringify(Object.assign({ before: d.change.concat(d.gone).map(function (c) { return c.was; }) }, result)))
       .query("INSERT INTO audit_log (who, table_name, record_id, after_json) VALUES (@who, 'reo_import', 'reo workbook', @after)");
     await tx.commit();
-    if (APPROVALS_ON) setImmediate(function () { syncAllQuietly('Reo workbook'); });
+    await settleQuietly('Reo workbook');
     return result;
   } catch (e) {
     try { await tx.rollback(); } catch (e2) { /* already rolled back */ }
@@ -1589,10 +1561,11 @@ const WHO_SCRIPT =
 function page(title, active, body, extraHead) {
   // The Board is the main page; everything else sits under More
   const links = [['/week', 'Week view'], ['/budget', 'Budget view'], ['/rework', 'Rework'], ['/trends', 'Trends'], ['/approve', 'Approvals'], ['/status', 'Status'], ['/load', 'Load data']]
-    .filter(function (l) { return APPROVALS_ON || l[0] !== '/approve'; });
+    .filter(function (l) { return !waitingCount || l[0] !== '/approve'; });
   const item = function (l) { return '<a href="' + l[0] + '"' + (l[0] === active ? ' class="on" aria-current="page"' : '') + '>' + l[1] + '</a>'; };
   const here = links.filter(function (l) { return l[0] === active; })[0];
-  const nav = item(['/board', 'Board']) + '<details class="more"><summary' + (here ? ' class="on"' : '') + '>' + (here ? here[1] : 'More') + '</summary><div>' + links.map(item).join('') + '</div></details>';
+  const nav = item(['/board', 'Board']) + (waitingCount ? item(['/approve', 'Approvals (' + waitingCount + ')']) : '') + // out of More while something is waiting
+     '<details class="more"><summary' + (here ? ' class="on"' : '') + '>' + (here ? here[1] : 'More') + '</summary><div>' + links.map(item).join('') + '</div></details>';
   return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<title>' + esc(title) + ' · Reo Planner · Precast HQ</title>' + FONT_LINK + '<style>' + BASE_CSS + '</style>' + (extraHead || '') + '</head><body>' +
     '<header class="top"><a href="/board" aria-label="Reo Planner home"><img class="logo" src="/logo.png" alt="Precast HQ"></a>' +
@@ -1673,9 +1646,10 @@ async function weekPage(query) {
     days[e.day][e.team_id].push(e);
   });
 
+  function cell(e, key) { return key === 'budget' && e.extra ? allHours(e) : e[key]; }
   function sumOf(list, key) {
     let t = 0; let any = false;
-    list.forEach(function (e) { if (e[key] !== null && e[key] !== undefined) { t += Number(e[key]); any = true; } });
+    list.forEach(function (e) { const v = cell(e, key); if (v !== null && v !== undefined) { t += Number(v); any = true; } });
     return any ? t : null;
   }
 
@@ -1720,7 +1694,7 @@ async function weekPage(query) {
         const time = shortTime(e.start);
         body += '<td class="tb st-' + st + '" title="' + esc(ck ? ck.label : '') + '"><a href="' + link + '&entry=' + e.id + '">' +
           (time ? '<span class="tm">' + time + '</span> ' : '') + esc(e.ref || '(no Ref)') + '</a></td>';
-        COLS.forEach(function (c) { body += '<td class="n">' + fmtNum(e[c.key]) + '</td>'; });
+        COLS.forEach(function (c) { body += '<td class="n">' + fmtNum(cell(e, c.key)) + '</td>'; });
       });
       body += '</tr>';
     }
@@ -1770,12 +1744,12 @@ async function weekPage(query) {
     '<span>' + plan.entries.length + ' entries</span>' +
     '<span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">' +
     '<span class="chip c-match">' + (c.match || 0) + ' match</span>' +
-    '<span class="chip c-over">' + (c.over || 0) + ' over' + (c.unapproved ? ' (' + c.unapproved + ' unapproved)' : '') + '</span>' +
-    (APPROVALS_ON ? '<span class="chip c-approved">' + (c.approved || 0) + ' approved over</span>' : '') +
+    '<span class="chip c-over">' + (c.over || 0) + ' over' + (c.unapproved ? ' (' + c.unapproved + ' waiting for Paul)' : '') + '</span>' +
+    '<span class="chip c-approved">' + (c.approved || 0) + ' approved over</span>' +
     '<span class="chip c-under">' + (c.under || 0) + ' under</span>' +
     '<span class="chip c-notfound">' + (c.notfound || 0) + ' not on board</span>' +
     '<span class="chip c-noref">' + (c.noref || 0) + ' no Ref</span></span></div>' +
-    '<p style="margin:0 0 10px;color:#4B5563;font-size:13px">Each Ref\'s budget for the week is checked against the Production Board. ' + (APPROVALS_ON ? 'Red: over budget (unapproved) or not on the board. Blue: over budget, approved by Paul.' : 'Red: over budget or not on the board.') + ' Amber: under budget or no Ref. Click a Ref to open it, or + to plan that team and day.</p>' +
+    '<p style="margin:0 0 10px;color:#4B5563;font-size:13px">Each Ref\'s budget for the week is checked against the Production Board. ' + 'Red: over budget (not approved) or not on the board. Blue: over budget, approved by Paul. Amber: under budget or no Ref. Click a Ref to open it, or + to plan that team and day.</p>' +
     '<div class="wrap"><table class="pl"><thead>' + head1 + head2 + '</thead><tbody>' + weekRow + body + '</tbody></table></div>', css);
 }
 
@@ -1829,7 +1803,7 @@ async function budgetPage(query) {
     esc(signed(t.diff) || '0') + '</b><small>planned minus board</small></div>' +
     '</div>' +
     '<div class="chips"><span class="chip c-over">' + c.over + ' over</span><span class="chip c-notfound">' + c.notfound + ' not on board</span>' +
-    (APPROVALS_ON ? '<span class="chip c-approved">' + c.approved + ' approved over</span>' : '') +
+    '<span class="chip c-approved">' + c.approved + ' approved over</span>' +
     '<span class="chip c-noref">' + c.noref + ' no Ref</span><span class="chip c-under">' + c.under + ' under</span>' +
     '<span class="chip c-match">' + c.match + ' match</span></div>';
 
@@ -2118,6 +2092,9 @@ async function boardPage(query) {
   // The week before too: a long cage can run on from Saturday into Monday
   const prevWeek = addDays(plan.week, -7);
   const prev = { entries: await getPlannerWeek(prevWeek), crew: await getCrewWeek(prevWeek) };
+  const board = await getBoard();
+  const by = await getPlacedRange(addDays(prevWeek, -120), addDays(plan.week, 126));
+  plan.entries.concat(prev.entries).forEach(function (e) { if (e.ref && !isRework(e)) e.room = roomFor(e, board, by).room; });
   const out = boardView.renderBoard(plan, day, prev);
   return page('Board', '/board', out.body, out.css);
 }
@@ -2199,37 +2176,33 @@ async function approvePage(paul, flash) {
   const setUp = !!approverPin();
   const teams = {};
   (await getTeams()).forEach(function (t) { teams[t.id] = t.name; });
-  const r = await getRequests();
-  const self = '/approve';
+  const r = await getExtraHours();
+  waitingCount = r.waiting.length;
+  const place = function (q) { return castLabel(q.work_date) + ' ' + (teams[q.team_id] || ''); };
+  const onBoard = function (q) { return '/board?week=' + q.week + '&day=' + q.day + '&hl=' + q.id; };
 
   let pend = '';
-  r.pending.forEach(function (q) {
-    const days = q.where.map(function (w) { return castLabel(addDays(q.week, w.day)) + ' ' + (teams[w.team_id] || '') + ' (' + w.budget + ')'; }).join(', ');
-    const first = q.where[0];
-    const boardHref = '/board?week=' + q.week + (first ? '&day=' + first.day : '');
+  r.waiting.forEach(function (q) {
     pend += '<div class="rq">' +
-      '<div class="rh"><b>' + esc(q.ref) + '</b><span class="muted">' + esc(q.dept) + ' · week of ' + esc(weekLabel(q.week)) + '</span>' +
-      '<span class="chip c-over">+' + esc(fmtNum(q.extra)) + ' hrs over</span></div>' +
-      '<div class="nums">Planned <b>' + esc(fmtNum(q.planned)) + '</b> hrs · Production Board <b>' + esc(fmtNum(q.board)) + '</b> hrs' +
-      (days ? ' · ' + esc(days) : '') + ' · <a href="' + esc(boardHref) + '">See on the Board</a></div>' +
-      '<div class="why">' + (q.reason ? 'Reason: “' + esc(q.reason) + '”' : '<span class="muted">No reason given</span>') +
-      ' <span class="muted">· ' + esc(q.requested_by || 'Not named') + ', ' + esc(nzTime(q.updated_at)) + '</span></div>' +
+      '<div class="rh"><b>' + esc(q.ref) + '</b><span class="muted">' + (q.job ? 'Job ' + esc(q.job) + ' · ' : '') + (q.cast ? 'casts ' + esc(castLabel(q.cast)) : '') + '</span>' +
+      '<span class="chip c-over">+' + esc(fmtNum(q.extra)) + ' hrs</span></div>' +
+      '<div class="why">“' + esc(q.extra_reason) + '” <span class="muted">' + esc(q.extra_by || 'Not named') + ', ' + esc(nzTime(q.extra_at)) + '</span></div>' +
+      '<div class="nums">' + esc(place(q)) + ': <b>' + esc(fmtNum(allHours(q))) + '</b> hrs planned, ' + esc(fmtNum(q.budget || 0)) + ' in budget' +
+      (q.board === null ? '' : '. Production Board has ' + esc(fmtNum(q.board)) + ' hrs for this panel') + '. <a href="' + esc(onBoard(q)) + '">See on the Board</a></div>' +
       (paul
-        ? '<form method="post" action="' + esc(self) + '" class="act"><input type="hidden" name="id" value="' + q.id + '">' +
+        ? '<form method="post" action="/approve" class="act"><input type="hidden" name="id" value="' + q.id + '"><input type="hidden" name="hours" value="' + q.extra + '">' +
           '<input name="note" maxlength="400" placeholder="Note for Emerson (optional)" aria-label="Note for ' + esc(q.ref) + '">' +
           '<button class="ok" name="decision" value="approve">Approve</button><button class="no" name="decision" value="decline">Decline</button></form>'
         : '') +
       '</div>';
   });
-  if (!pend) pend = '<p class="muted">Nothing waiting. Every over-budget panel has been approved or brought back within budget.</p>';
+  if (!pend) pend = '<p class="muted">Nothing waiting.</p>';
 
   let done = '';
   r.decided.forEach(function (q) {
-    const cls = q.status === 'approved' ? 'c-approved' : (q.status === 'declined' ? 'c-over' : 'c-grey');
-    done += '<tr><td><b>' + esc(q.ref) + '</b> <span class="muted">' + esc(q.dept) + '</span></td><td>' + esc(weekLabel(q.week)) + '</td>' +
-      '<td class="n">' + esc(fmtNum(q.planned)) + ' / ' + esc(fmtNum(q.board)) + '</td>' +
-      '<td><span class="chip ' + cls + '">' + esc(q.status) + '</span></td><td>' + esc(q.decided_by) + ', ' + esc(nzTime(q.decided_at)) + '</td>' +
-      '<td>' + esc(q.note) + '</td><td class="muted">' + esc(q.reason) + '</td></tr>';
+    done += '<tr><td><a href="' + esc(onBoard(q)) + '"><b>' + esc(q.ref) + '</b></a></td><td>' + esc(place(q)) + '</td><td class="n">+' + esc(fmtNum(q.extra)) + '</td>' +
+      '<td><span class="chip ' + (q.extra_status === 'approved' ? 'c-approved' : 'c-over') + '">' + esc(q.extra_status) + '</span></td>' +
+      '<td>' + esc(nzTime(q.extra_decided_at)) + '</td><td>' + esc(q.extra_note) + '</td><td class="muted">' + esc(q.extra_reason) + '</td></tr>';
   });
   if (!done) done = '<tr><td colspan="7" class="muted">No decisions yet.</td></tr>';
 
@@ -2258,14 +2231,14 @@ async function approvePage(paul, flash) {
       ? '<form method="post" action="/approve" class="pin"><label for="pin">' + esc(APPROVER_NAME) + ': enter your PIN to approve or decline</label>' +
         '<input id="pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" required>' +
         '<button>Enter</button></form><p class="muted" style="margin:6px 0 0;font-size:13px">Everyone else: view only.</p>'
-      : '<div class="who v">Approvals are not switched on yet: the APPROVER_PIN setting hasn\'t been added in Azure.</div>');
+      : '<div class="who v">' + esc(APPROVER_NAME) + ' can\'t approve yet: the APPROVER_PIN setting hasn\'t been added in Azure.</div>');
   const body = '<div class="wrapA">' +
     '<div class="card"><h1 style="margin:0 0 6px;font-size:24px">Approvals</h1>' +
-    '<p style="margin:0 0 12px;color:#4B5563;font-size:14px">When planned hours for a panel go over its Production Board budget, the entries still save but stay red as UNAPPROVED until ' + esc(APPROVER_NAME) + ' approves them here. Declined ones stay red until the hours are brought back within budget.</p>' +
+    '<p style="margin:0 0 12px;color:#4B5563;font-size:14px">Hours planned past a panel\'s Production Board budget. They show on the Board as not in budget until ' + esc(APPROVER_NAME) + ' approves them.</p>' +
     banner + (flash ? '<div class="flash' + (flash.bad ? ' bad' : '') + '" role="status" style="margin-top:10px">' + esc(flash.msg) + '</div>' : '') + '</div>' +
-    '<section class="card"><h2 style="margin:0 0 12px;font-size:18px">Waiting for approval (' + r.pending.length + ')</h2>' + pend + '</section>' +
+    '<section class="card"><h2 style="margin:0 0 12px;font-size:18px">Waiting for approval (' + r.waiting.length + ')</h2>' + pend + '</section>' +
     '<section class="card"><h2 style="margin:0 0 12px;font-size:18px">Recent decisions</h2><div style="overflow-x:auto"><table class="dz">' +
-    '<tr><th>Panel</th><th>Week</th><th class="n">Planned / Board</th><th>Result</th><th>By</th><th>Note</th><th>Reason given</th></tr>' + done + '</table></div></section>' +
+    '<tr><th>Panel</th><th>Planned</th><th class="n">Extra hrs</th><th>Result</th><th>When</th><th>Note</th><th>Reason given</th></tr>' + done + '</table></div></section>' +
     '</div>';
   return page('Approvals', '/approve', body, css);
 }
@@ -2406,18 +2379,17 @@ const server = http.createServer(async function (req, res) {
       sendJson(res, 200, { ok: true, result: await importReoBoard(buf, who, { preview: query.get('preview') === '1' }) });
       return;
     }
-    if (url === '/api/requests' && req.method === 'GET') {
-      sendJson(res, 200, { ok: true, result: await getRequests() });
+    if (url === '/api/extra-hours' && req.method === 'GET') {
+      sendJson(res, 200, { ok: true, result: await getExtraHours() });
       return;
     }
-    const rq = url.match(/^\/api\/requests\/(\d+)\/decide$/);
+    const rq = url.match(/^\/api\/extra-hours\/(\d+)\/decide$/);
     if (rq && req.method === 'POST') {
       const d = JSON.parse(await readBody(req, 20000));
       const cred = cookieToken(req) ? { token: cookieToken(req) } : { pin: d.pin };
-      sendJson(res, 200, { ok: true, result: await decideRequest(Number(rq[1]), d.decision, d.note, cred) });
+      sendJson(res, 200, { ok: true, result: await oneAtATime(function () { return decideExtra(Number(rq[1]), d.decision, d.hours, d.note, cred); }) });
       return;
     }
-    if (url === '/approve' && !APPROVALS_ON) { res.writeHead(302, { Location: '/board' }); res.end(); return; } // old links land on the Board
     if (url === '/approve' && req.method === 'POST') {
       const f = new URLSearchParams(await readBody(req, 20000));
       const headers = { 'Content-Type': 'text/html; charset=utf-8' };
@@ -2435,8 +2407,8 @@ const server = http.createServer(async function (req, res) {
           paul = true;
           flash = { msg: 'PIN accepted. This device stays signed in for 90 days.' };
         } else {
-          const out = await decideRequest(Number(f.get('id')), f.get('decision'), f.get('note'), { token: cookieToken(req) });
-          flash = { msg: out.ref + ' (' + out.dept + ', week of ' + weekLabel(out.week) + '): ' + out.status + '.' };
+          const out = await oneAtATime(function () { return decideExtra(Number(f.get('id')), f.get('decision'), f.get('hours'), f.get('note'), { token: cookieToken(req) }); });
+          flash = { msg: out.ref + ': ' + out.extra + ' extra hrs ' + out.extra_status + '.' };
         }
       } catch (e) {
         flash = { msg: e.message, bad: true };
@@ -2457,6 +2429,7 @@ const server = http.createServer(async function (req, res) {
     }
     // Pages
     let html;
+    await countWaiting();
     if (url === '/' && !req.url.split('?')[1]) { res.writeHead(302, { Location: '/board' }); res.end(); return; } // the Board is the front page
     if (url === '/' || url === '/plan') html = planPage();
     else if (url === '/week' || url === '/planner') html = await weekPage(query);
@@ -2471,14 +2444,13 @@ const server = http.createServer(async function (req, res) {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(html);
   } catch (e) {
-    sendJson(res, 400, { ok: false, error: e.message });
+    sendJson(res, 400, { ok: false, error: e.message, over: e.over });
   }
 });
 
 if (require.main === module) {
   server.listen(process.env.PORT || 8080);
   startBoardTimer();
-  setTimeout(function () { syncAllQuietly('Reo Planner start-up'); }, 20000);
 }
 
-module.exports = { server: server, renderPlanPage: planPage, statusPage: statusPage, loadPage: loadPage, syncAllRequests: syncAllRequests };
+module.exports = { server: server, renderPlanPage: planPage, statusPage: statusPage, loadPage: loadPage };

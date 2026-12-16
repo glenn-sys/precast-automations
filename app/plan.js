@@ -97,7 +97,7 @@
   }
   function sumBudget(list) {
     var t = 0;
-    list.forEach(function (e) { t += Number(e.budget) || 0; });
+    list.forEach(function (e) { t += (Number(e.budget) || 0) + (Number(e.extra) || 0); });
     return r2(t);
   }
 
@@ -192,19 +192,7 @@
   function readFields(prefix) {
     var o = {};
     ['start', 'budget', 'est', 'actual', 'rework', 'kg'].forEach(function (k) { if ($(prefix + k)) o[k] = $(prefix + k).value; });
-    var why = $(prefix + 'reason');
-    if (why && why.value.trim()) o.reason = why.value.trim();
     return o;
-  }
-
-  // Over budget: the entry still saves, but stays UNAPPROVED until Paul approves it. A reason helps him decide.
-  function reasonHtml(prefix, show) {
-    show = show && S.plan.rules.approvals;
-    return '<div class="reason" id="' + prefix + 'reasonBox"' + (show ? '' : ' style="display:none"') + '><label>Why the extra hours? (goes to Paul with the request)' +
-      '<input id="' + prefix + 'reason" maxlength="400" placeholder="e.g. cage redone after drawing change"></label></div>';
-  }
-  function isOver(planned, adding, board) {
-    return r2(planned + (Number(adding) || 0)) - board > S.plan.rules.matchTolerance;
   }
 
   // Where else this Ref is planned this week (same dept)
@@ -221,7 +209,7 @@
     var tol = S.plan.rules.matchTolerance;
     if (Math.abs(diff) <= tol) return '<div class="note n-green">Week total ' + total + ' hrs matches the Production Board budget of ' + board + ' hrs.</div>';
     if (diff > 0) return '<div class="note n-red"><b>Over budget.</b> Week total would be ' + total + ' hrs against ' + board + ' hrs on the Production Board (+' + diff + '). ' +
-      (S.plan.rules.approvals ? 'It will save, but stay red as <b>UNAPPROVED</b> until Paul approves the extra hours.' : '') + '</div>';
+      'Extra hours are added on the Board.</div>';
     return '<div class="note n-amber">Week total ' + total + ' hrs of ' + board + ' hrs budget. ' + r2(-diff) + ' hrs still to plan.</div>';
   }
 
@@ -241,7 +229,7 @@
     }
     var others = plannedElsewhere(sel.ref, dept, null);
     var planned = 0;
-    others.forEach(function (e) { planned += Number(e.budget) || 0; });
+    others.forEach(function (e) { planned += (Number(e.budget) || 0) + (Number(e.extra) || 0); });
     planned = r2(planned);
     var prefill = sel.left !== undefined ? sel.left : r2(Math.max(0, sel.hrs - planned));
     var where = others.map(function (e) { return dayLabel(e.day) + ' ' + teamName(e.team_id) + ' (' + e.budget + ')'; }).join(', ');
@@ -257,20 +245,11 @@
       (sel.outside ? '<div class="note n-amber">Cast date is outside this week ±1. Check it\'s the right panel.</div>' : '') +
       fieldsHtml('n_', { budget: prefill, locked: true }) +
       '<div id="liveNote">' + liveNote(planned, prefill, sel.hrs) + '</div>' +
-      reasonHtml('n_', isOver(planned, prefill, sel.hrs)) +
       '<div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" id="addBtn">Add to ' + esc(target) + '</button><button class="btn2" id="cancelSel">Cancel</button></div>' +
       '</div>';
     $('n_budget').addEventListener('input', function () {
       $('liveNote').innerHTML = liveNote(planned, $('n_budget').value, sel.hrs);
-      $('n_reasonBox').style.display = S.plan.rules.approvals && isOver(planned, $('n_budget').value, sel.hrs) ? '' : 'none';
     });
-  }
-
-  function savedMsg(r, what) {
-    var q = r.request;
-    if (q && q.status === 'pending') return (r.ref || 'Entry') + ' ' + what + ' as UNAPPROVED: ' + q.extra + ' hrs over the Production Board. Sent to Paul for approval.';
-    if (q && q.status === 'declined') return (r.ref || 'Entry') + ' ' + what + '. Still over budget: Paul declined the extra hours, so it stays red.';
-    return null;
   }
 
   function chipFor(e) {
@@ -291,25 +270,22 @@
     list.forEach(function (e) {
       var open = e.id === S.openId;
       var ck = S.plan.checks[e.check];
-      var unappr = ck && ck.needsApproval;
+      var unappr = e.extra && e.extra_status !== 'approved';
       html += '<div class="entry' + (open ? ' open' : '') + (unappr ? ' unappr' : '') + '">' +
         '<div class="row"><div style="flex:1;min-width:140px"><b>' + esc(e.ref || '(no Ref)') + '</b>' +
         (ck && ck.job ? ' <span style="color:#4B5563">· ' + esc(ck.job) + '</span>' : '') + '</div>' + chipFor(e) +
         (open ? '' : '<button class="btn2" data-edit="' + e.id + '" aria-label="Edit ' + esc(e.ref || 'entry') + '">Edit</button>') + '</div>';
       if (!open) {
-        html += '<div class="nums">' + (e.start ? 'Start ' + shortTime(e.start) + ' · ' : '') + 'Budget ' + show(e.budget) + ' · Est ' + show(e.est) +
+        html += '<div class="nums">' + (e.start ? 'Start ' + shortTime(e.start) + ' · ' : '') + 'Budget ' + show(e.budget) + (e.extra ? ' + ' + e.extra + ' extra' : '') + ' · Est ' + show(e.est) +
           ' · Actual ' + show(e.actual) + ' · Rework ' + show(e.rework) + ' · KG ' + show(e.kg) + '</div>';
       } else {
         if (ck && ck.status !== 'match' && ck.status !== 'noref' && ck.status !== 'notfound') {
           var cls = ck.status === 'over' ? 'n-red' : (ck.status === 'approved' ? 'n-blue' : 'n-amber');
           var extra = '';
-          if (unappr && ck.approval === 'declined') extra = ' <b>Paul declined the extra hours' + (ck.request && ck.request.note ? ': “' + esc(ck.request.note) + '”' : '') + '.</b> Bring it back within budget, or give a new reason to ask again.';
-          else if (unappr) extra = ' <b>UNAPPROVED:</b> waiting for Paul.';
-          else if (ck.status === 'approved') extra = ' Paul approved up to ' + ck.request.planned + ' hrs.';
+          if (e.extra) extra = ' ' + e.extra + ' hrs here are not in budget (' + ({ pending: 'waiting for Paul', approved: 'approved by Paul', declined: 'declined by Paul' })[e.extra_status] + '). Change them on the Board.';
           html += '<div class="note ' + cls + '">This Ref this week: ' + ck.planned + ' hrs planned, ' + ck.board + ' hrs on the Production Board.' + extra + '</div>';
         }
         html += fieldsHtml('e_', Object.assign({}, e, { locked: !!e.ref }));
-        if (unappr) html += reasonHtml('e_', true);
         if (S.confirmDel === e.id) {
           html += '<div class="note n-red" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">Remove this entry? <button class="btn3" data-del-yes="' + e.id + '">Yes, remove</button><button class="btn2" data-del-no="1">No</button></div>';
         } else {
@@ -327,8 +303,8 @@
     var c = S.plan.counts || {};
     $('counts').innerHTML =
       '<span class="chip c-match">' + (c.match || 0) + ' match</span>' +
-      '<span class="chip c-over">' + (c.over || 0) + ' over' + (c.unapproved ? ' (' + c.unapproved + ' unapproved)' : '') + '</span>' +
-      (S.plan.rules.approvals ? '<span class="chip c-approved">' + (c.approved || 0) + ' approved over</span>' : '') +
+      '<span class="chip c-over">' + (c.over || 0) + ' over' + (c.unapproved ? ' (' + c.unapproved + ' waiting for Paul)' : '') + '</span>' +
+      '<span class="chip c-approved">' + (c.approved || 0) + ' approved over</span>' +
       '<span class="chip c-under">' + (c.under || 0) + ' under</span>' +
       '<span class="chip c-notfound">' + (c.notfound || 0) + ' not on board</span>' +
       '<span class="chip c-noref">' + (c.noref || 0) + ' no Ref</span>';
@@ -406,8 +382,7 @@
     d.ref = S.sel === 'noref' ? '' : S.sel.ref;
     S.busy = true;
     api('POST', '/api/entries', d).then(function (r) {
-      var warn = savedMsg(r, 'saved');
-      toast(warn || (r.ref || 'Entry') + ' added to ' + dayLabel(S.day) + ' · ' + teamName(S.team) + ' (' + r.budget + ' hrs). Saved and logged.', !!warn);
+      toast((r.ref || 'Entry') + ' added to ' + dayLabel(S.day) + ' · ' + teamName(S.team) + ' (' + r.budget + ' hrs). Saved and logged.');
       S.sel = null; S.q = ''; $('search').value = '';
       return loadPlan().then(runSearch);
     }).catch(function (e) { toast(e.message, true); }).then(function () { S.busy = false; });
@@ -417,8 +392,7 @@
     if (S.busy) return;
     S.busy = true;
     api('PUT', '/api/entries/' + id, readFields('e_')).then(function (r) {
-      var warn = savedMsg(r, 'saved');
-      toast(warn || (r.ref || 'Entry') + ' saved. Change logged.', !!warn);
+      toast((r.ref || 'Entry') + ' saved. Change logged.');
       S.openId = null;
       return loadPlan().then(runSearch);
     }).catch(function (e) { toast(e.message, true); }).then(function () { S.busy = false; });

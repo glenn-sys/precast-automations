@@ -4,24 +4,29 @@
 const Module = require('module');
 
 const TEAMS = [1, 2, 3, 4, 5, 6, 7, 8].map(function (n) { return { id: n, name: 'Team ' + n, dept: 'FIX' }; }).concat([{ id: 9, name: 'C&B', dept: 'C&B' }]);
-const db = { items: [], entries: [], audit: [], requests: [], crew: [], log: [], nextEntry: 1, nextReq: 1 };
+const db = { items: [], entries: [], audit: [], crew: [], log: [], nextEntry: 1 };
 
 function reset(items) {
   db.items = items.map(function (x, i) {
     return { id: i + 1, cast_date: new Date(x.cast), bed_row: i + 1, job_number: x.job || 'J1', ref: x.ref, fix_hrs: x.fix || 0, cb_hrs: x.cb || 0,
       reo_kg: x.kg === undefined ? null : x.kg, removed: 0 };
   });
-  db.entries = []; db.audit = []; db.requests = []; db.crew = []; db.log = []; db.nextEntry = 1; db.nextReq = 1;
+  db.entries = []; db.audit = []; db.crew = []; db.log = []; db.nextEntry = 1;
 }
 // Puts an entry straight in, the way a workbook import does.
 function seedEntry(e) {
   const row = Object.assign({ id: db.nextEntry++, ref: null, start_time: null, budget_hours: null, est_hours: null, actual_hours: null, rework_hours: null,
-    reo_kg: null, rework_issue: null, rework_who: null, source: 'history', created_by: 'import' }, e, { week_monday: new Date(e.week_monday), work_date: new Date(e.work_date) });
+    reo_kg: null, rework_issue: null, rework_who: null, extra_hours: null, extra_reason: null, extra_status: null, extra_by: null, extra_at: null,
+    extra_decided_by: null, extra_decided_at: null, extra_note: null, source: 'history', created_by: 'import' }, e, { week_monday: new Date(e.week_monday), work_date: new Date(e.work_date) });
   db.entries.push(row);
   return row.id;
 }
 
 const t = function (d) { return new Date(d).getTime(); };
+// The extra-hours fields of a save
+const extra = function (p) {
+  return { extra_hours: p.x, extra_reason: p.xr, extra_status: p.xs, extra_by: p.xby, extra_at: p.xat, extra_decided_by: p.xdb, extra_decided_at: p.xda, extra_note: p.xn };
+};
 const out = function (rows) { const c = rows.map(function (r) { return Object.assign({}, r); }); return { recordset: c, recordsets: [c], rowsAffected: [c.length] }; };
 
 function run(q, p) {
@@ -37,6 +42,7 @@ function run(q, p) {
   if (has('INSERT INTO reo_plan_entries (week_monday, work_date, team_id, ref, budget_hours, production_item_id')) {
     const row = { id: db.nextEntry++, week_monday: p.w, work_date: p.d, team_id: p.t, ref: p.ref, budget_hours: p.b, production_item_id: p.item, source: 'screen',
       created_by: p.who, start_time: p.start, est_hours: p.est, actual_hours: p.act, rework_hours: p.rw, reo_kg: p.kg };
+    Object.assign(row, extra(p));
     db.entries.push(row);
     return out([{ id: row.id }]);
   }
@@ -72,9 +78,17 @@ function run(q, p) {
     list.forEach(function (c) { db.crew.push({ work_date: new Date(c.work_date), team_id: c.team_id, position: c.position, name: c.name, labour_hours: c.labour, source: 'history' }); });
     return out([{ n: list.length }]);
   }
+  if (has("COUNT(*) AS n FROM reo_plan_entries WHERE extra_hours > 0")) return out([{ n: db.entries.filter(function (e) { return e.extra_hours > 0 && e.extra_status === 'pending'; }).length }]);
+  if (has('FROM reo_plan_entries WHERE extra_hours > 0 ORDER BY')) {
+    return out(db.entries.filter(function (e) { return e.extra_hours > 0; }).sort(function (a, b) { return t(a.work_date) - t(b.work_date) || a.id - b.id; }));
+  }
+  if (has('UPDATE reo_plan_entries SET extra_hours') || has('UPDATE reo_plan_entries SET budget_hours = @b, reo_kg = @kg, extra_hours')) {
+    db.entries.filter(function (e) { return e.id === p.id; }).forEach(function (e) { Object.assign(e, extra(p), 'b' in p ? { budget_hours: p.b, reo_kg: p.kg } : {}); });
+    return out([]);
+  }
   if (has('UPDATE reo_plan_entries SET')) {
     db.entries.filter(function (e) { return e.id === p.id; }).forEach(function (e) {
-      Object.assign(e, { budget_hours: p.b, start_time: p.start, est_hours: p.est, actual_hours: p.act, rework_hours: p.rw, reo_kg: p.kg, week_monday: p.w, work_date: p.d, team_id: p.t, rework_issue: p.issue, rework_who: p.names });
+      Object.assign(e, { budget_hours: p.b, start_time: p.start, est_hours: p.est, actual_hours: p.act, rework_hours: p.rw, reo_kg: p.kg, week_monday: p.w, work_date: p.d, team_id: p.t, rework_issue: p.issue, rework_who: p.names }, extra(p));
     });
     return out([]);
   }
@@ -90,14 +104,6 @@ function run(q, p) {
   }
   if (has('FROM reo_plan_entries WHERE id = @id')) return out(db.entries.filter(function (e) { return e.id === p.id; }));
   if (has('INSERT INTO audit_log')) { db.audit.push({ who: p.who, id: p.id, before: p.before, after: p.after, q: q }); return out([]); }
-  if (has('FROM budget_requests WHERE week_monday = @w')) return out(db.requests.filter(function (r) { return t(r.week_monday) === t(p.w); }));
-  if (has("UPDATE budget_requests SET status = 'withdrawn'")) { db.requests.forEach(function (r) { if (r.id === p.id) r.status = 'withdrawn'; }); return out([]); }
-  if (has('UPDATE budget_requests SET planned_hours')) { db.requests.forEach(function (r) { if (r.id === p.id) { r.planned_hours = p.p; r.board_hours = p.b; } }); return out([]); }
-  if (has('INSERT INTO budget_requests')) {
-    const r = { id: db.nextReq++, week_monday: p.w, dept: p.dept, ref: p.ref, ref_key: p.key, board_hours: p.b, planned_hours: p.p, reason: p.why, status: 'pending', requested_by: p.who };
-    db.requests.push(r);
-    return out([{ id: r.id }]);
-  }
   if (has('FROM reo_crew_members')) return out(db.crew.filter(function (c) { return t(c.work_date) >= t(p.a) && t(c.work_date) <= t(p.b); }));
   throw new Error('Stand-in database does not know this query: ' + q.slice(0, 120));
 }

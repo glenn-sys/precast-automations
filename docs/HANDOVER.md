@@ -1,24 +1,25 @@
 # Handover
 
-Last updated: 16 Dec 2026, 4:05pm.
+Last updated: 17 Dec 2026, 9:45am.
 
 **For a new chat:** read this, `CLAUDE.md` and `DEMO-RULES.md`, then wait for Glenn's instruction. Don't start any task on your own. The step-by-step plan is `claude/reo-planner-build-plan.md` in the claude.ai Project "Precast" (not in this repo). Paul's brief is `claude/demo-build-handover.md` in the same place.
 
 ## Where things stand
 - **Live: https://precast-reo-demo-gsa9ewerhsb5caen.newzealandnorth-01.azurewebsites.net/** on the live database `reo-demo`. `main` and the branch `reo-planner-build` hold the same code.
 - Plan steps 1, 2, 3 and 5 are done and live: locked budget, click to plan, change on the Board, long cages.
-- Approvals are switched off. The Board is stripped back to planning only (Glenn, 16 Dec).
-- Emerson isn't using it yet. Glenn is sending Paul an email and a short user guide; ask Glenn whether it has gone and what Paul said.
-- **Open question with Paul:** should Emerson be able to plan beyond the budget? Today it's a hard stop.
+- **Extra hours with Paul's approval are built on `reo-planner-build`, not live yet** (17 Dec): waiting for Glenn's OK to push to `main`.
+- The Board is stripped back to planning only (Glenn, 16 Dec).
+- **Emerson is about to switch from the workbook to the app** (Glenn, 17 Dec). Extra hours was the last missing feature. See "Switching Emerson over" below.
 
 ## What the Board does (`/board`, the front page)
 **Its one job: which team ties which panel, and when. Add nothing else unless Glenn asks.**
-- **Plan:** click a time under a team, type a job number or panel, press Enter. Hours and KG come from the Production Board and can't be typed up.
+- **Plan:** click a time under a team, type a job number or panel, press Enter. Hours and KG come from the Production Board.
+- **Extra hours** (Glenn, 17 Dec): typing more than what's left asks why. They save as their own striped piece, "Not in budget, awaiting Paul". On a panel that's already planned: "+ Add more hours" in the list.
 - **Share a cage:** lower the Hours field; the next team is offered what's left. KG splits with the hours.
 - **Change:** click a bar to move it (day, team, start), set Hours, Est, Actual or Rework, or remove it.
 - **Long cages** run on from 6:00am the next day, Saturday to Monday. One entry, one budget; only the drawing is split.
 - **Already planned** panels are greyed out; "Show me" jumps to them.
-- **Budget and Rework columns always show for every team**, like the workbook (Glenn, 16 Dec). Click a time in the Rework column, pick the panel, and the rework box opens. Est and Actual only show for a team that has some that day. No flags or warning colours on the Board.
+- **Budget and Rework columns always show for every team**, like the workbook (Glenn, 16 Dec). Click a time in the Rework column, pick the panel, and the rework box opens. Est and Actual only show for a team that has some that day. No flags or warning colours on the Board, except extra hours.
 - **Teams fold** (Paul, 16 Dec): the arrow on a team folds it to a thin strip, click the strip to open it. "Hide empty teams" folds every team with nothing on that day (not on a day with nothing planned at all). Remembered on that device only. A folded team still shows its hours, and still prints.
 - Other pages are under **More**: Week, Budget, Rework, Trends, Status, Load data. The old Plan form is at `/plan`; a team's name still opens it to set staff.
 
@@ -26,8 +27,14 @@ Last updated: 16 Dec 2026, 4:05pm.
 - **One panel, one budget, counted across weeks:** from 28 days before the cast date to 14 days after. Planning outside those dates is refused, because it wouldn't be counted.
 - Fixing (Teams 1 to 8) and Cut & Bend (team 9) have separate budgets. Moving between them is refused.
 - An entry only stores the panel number (Ref), and jobs do reuse Refs. An entry is taken to be for the next cast on or after its day; another job's panel isn't counted. Not covered: two jobs casting the same Ref within a week or two, where the budgets get added together (none found on 16 Dec).
-- A workbook line that's over budget can go down, not up.
-- A panel with 0 hours on the Production Board can go in once, with a budget of 0.
+- A workbook line that's over budget can go down. Going up is extra hours.
+- A panel with 0 hours on the Production Board can go in once, with a budget of 0. Any hours typed for it are extra.
+- **Extra hours are kept apart from the budget** on the same entry: `extra_hours`, `extra_reason`, `extra_status` (pending, approved, declined), who and when. So `budget_hours` never goes over the Production Board.
+  - Paul approves or declines on `/approve` with his 4-digit PIN (`APPROVER_PIN` in Azure; that device stays signed in 90 days). The menu shows "Approvals (2)" when something is waiting. There's no email alert.
+  - Lowering or moving approved hours keeps the approval. Raising them, or a new reason on declined ones, goes back to Paul.
+  - Declined hours stay on the Board in solid red until Emerson takes them off.
+  - If budget frees up on that panel, its extra hours move into the budget by themselves (`settleExtras`).
+  - Overspends typed in the workbook aren't sent to Paul, only extra hours planned in the app. The panel has to be on the Production Board.
 - **Rework never touches the budget.** A rework entry has rework hours and no budget (`isRework`), so it's left out of Planned, what's left on a panel, and the budget checks. Same as the workbook: Budget hours = the Budget columns, Actual hours = labour hours, Diff = Budget - Actual. Rework isn't added or taken off; its time is already inside labour, so it shows up as going over.
 - The workbook holds rework in two places typed separately (the red bars and the Rework table that feeds the Rework Log), and they disagree: 47 hrs against 91 hrs, 12 Oct to 14 Nov.
 - **Bars show each person's hours, like the workbook** (Paul, 16 Dec): a 17 hr panel on a team of 2 reads "8.5 hrs", with "17 total" under it. **Always divided by 2, whoever is on the team** (Glenn, 16 Dec), the same as the workbook. `SPLIT` in `board-view.js`. (On 15 Dec Paul had talked about using the real head count; this replaces it.)
@@ -39,13 +46,12 @@ Last updated: 16 Dec 2026, 4:05pm.
 - `server.js` pages, API and named functions (`addEntry`, `updateEntry`, `moveTo`, `shareHours`, `searchBoard`, `placedFor`).
 - `board-view.js` the Board: drawing (`layLane`, `carriedInto`), the planning box and the edit box (browser code inside strings: mind the quoting).
 - `plan.js` the old Plan form. `trends-view.js` Trends. `board-reader.js` reads the workbooks. `rework-issues.js` the rework reasons. `rework-view.js` the Rework page. `sharepoint.js` reads the live Production Board. `schema.js` creates missing tables on start.
-- Approvals code is still there, switched off. App setting `APPROVALS=on` brings it back, but the budget lock would also need changing before Emerson could ask for more hours.
 
 ## Testing and going live
 - `npm install` in `app/`, then from the repo folder:
   - `node test/step1-budget-lock.js` (42 checks)
   - `node test/move-and-carry.js` (20 checks)
-  - `node test/approvals-off.js` (7 checks)
+  - `node test/extra-hours.js` (38 checks)
   - `node test/rework.js` (27 checks)
   - `node test/rework-log.js` (18 checks)
   - `node test/follow-workbook.js` (15 checks)
@@ -67,6 +73,13 @@ Last updated: 16 Dec 2026, 4:05pm.
 3. **Panel list with "tied on"** (step 6). Fix the Budget and Week views with it: they check one week at a time, so a cage split over two weeks wrongly reads "Under".
 4. **Week summary**, budget vs labour (step 7).
 5. **Speed test:** five panels on the Board against five in a test copy of the workbook. Needs a person.
+
+## Switching Emerson over
+1. Extra hours live, and checked on the live app as "Glenn test". Check `/approve` asks for a PIN; if it says the setting is missing, Glenn types `APPROVER_PIN` in Azure.
+2. Emerson stops using the workbook. Press "Update from SharePoint now" on `/load` one last time.
+3. Set `REO_REFRESH=off` in Azure, so the workbook stops feeding the Board.
+4. Switch off the 4pm budget-check email: it reads the workbook, so it would go stale.
+5. Update the user guide: "What it stops" says planning over the budget is refused.
 
 ## Watch out for
 - **The Board follows the Reo workbook** (live since 16 Dec, 3:35pm; Glenn asked for it to be kept up to date). Every 10 minutes, when the file has changed, and from "Update from SharePoint now" on `/load`. Read only.
