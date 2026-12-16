@@ -5,7 +5,7 @@ Last updated: 16 Dec 2026, 3:45pm.
 **For a new chat:** read this, `CLAUDE.md` and `DEMO-RULES.md`, then wait for Glenn's instruction. Don't start any task on your own. The step-by-step plan is `claude/reo-planner-build-plan.md` in the claude.ai Project "Precast" (not in this repo). Paul's brief is `claude/demo-build-handover.md` in the same place.
 
 ## Where things stand
-- **Live: https://precast-reo-demo-gsa9ewerhsb5caen.newzealandnorth-01.azurewebsites.net/** on the live database `reo-demo`. `main` and the branch `reo-planner-build` hold the same app code.
+- **Live: https://precast-reo-demo-gsa9ewerhsb5caen.newzealandnorth-01.azurewebsites.net/** on the live database `reo-demo`. The branch `reo-planner-build` is ahead of `main`: folding teams, waiting for Glenn's OK.
 - Plan steps 1, 2, 3 and 5 are done and live: locked budget, click to plan, change on the Board, long cages.
 - Approvals are switched off. The Board is stripped back to planning only (Glenn, 16 Dec).
 - Emerson isn't using it yet. Glenn is sending Paul an email and a short user guide; ask Glenn whether it has gone and what Paul said.
@@ -19,6 +19,7 @@ Last updated: 16 Dec 2026, 3:45pm.
 - **Long cages** run on from 6:00am the next day, Saturday to Monday. One entry, one budget; only the drawing is split.
 - **Already planned** panels are greyed out; "Show me" jumps to them.
 - **Budget and Rework columns always show for every team**, like the workbook (Glenn, 16 Dec). Click a time in the Rework column, pick the panel, and the rework box opens. Est and Actual only show for a team that has some that day. No flags or warning colours on the Board.
+- **Teams fold** (Paul, 16 Dec): the arrow on a team folds it to a thin strip, click the strip to open it. "Hide empty teams" folds every team with nothing on that day (not on a day with nothing planned at all). Remembered on that device only. A folded team still shows its hours, and still prints.
 - Other pages are under **More**: Week, Budget, Rework, Trends, Status, Load data. The old Plan form is at `/plan`; a team's name still opens it to set staff.
 
 ## Rules in the code

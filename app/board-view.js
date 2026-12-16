@@ -243,7 +243,10 @@ function renderBoard(plan, day, prev) {
     let laneHead = '';
     lanes.forEach(function (l, i) { laneHead += '<span style="flex:' + weight[i] + ' 1 0;color:' + l.ink + '">' + l.name + '</span>'; });
 
-    cols += '<section class="team' + (any ? '' : ' idle') + '" aria-label="' + esc(t.name) + '" style="flex-grow:' + wide.toFixed(1) + ';min-width:' + Math.max(118, Math.round(wide * 58)) + 'px">' +
+    const load = [planned ? fmt(planned) + ' hrs' : '', rework ? fmt(rework) + ' rework' : ''].filter(Boolean).join(', ') || (any ? 'in use' : ''); // in use: only work carried over from the day before
+    cols += '<section class="team' + (any ? '' : ' idle') + '" data-t="' + t.id + '" aria-label="' + esc(t.name) + '" style="flex-grow:' + wide.toFixed(1) + ';min-width:' + Math.max(118, Math.round(wide * 58)) + 'px">' +
+      // Folds the team down to a thin strip, or opens it again (Paul, 16 Dec). A folded team with work on still shows its hours.
+      '<button type="button" class="tg" aria-expanded="true" aria-label="Fold ' + esc(t.name) + '" title="Fold ' + esc(t.name) + '"><i>‹</i><span><b>' + esc(t.name) + '</b>' + (load ? ' · ' + load : '') + '</span></button>' +
       '<a class="thead" href="' + planLink + '#crew" title="' + esc(names ? names + ' (click to change)' : 'Set who is on ' + t.name) + '"><b>' + esc(t.name) + '</b>' +
       '<span' + (names ? '' : ' class="add"') + '>' + esc(names || '+ staff') + '</span></a>' +
       '<div class="lanes">' + laneHead + '</div>' +
@@ -291,6 +294,7 @@ function renderBoard(plan, day, prev) {
     '<div class="days" role="group" aria-label="Day">' + days + '</div>' +
     '<form method="get" action="/board"><input type="hidden" name="day" value="' + day + '">' +
     '<select aria-label="Week" name="week" onchange="this.form.submit()">' + weekOpts + '</select></form>' +
+    '<button type="button" class="print" id="fold" aria-pressed="false">Hide empty teams</button>' +
     '<button class="print" onclick="window.print()">Print</button></div>' +
     '<div class="boardwrap"><div class="board">' +
     '<div class="times"><div class="thead"></div>' + '<div class="lanes"><span>&nbsp;</span></div>' +
@@ -412,8 +416,18 @@ function renderBoard(plan, day, prev) {
     ' who:[].map.call(rl("P").querySelectorAll("input:checked"),function(c){return c.value;})};if(rf){b.hours=rl("H").value;if(rf==="pick")b.ref=ENT.pick.ref;else b.entry_id=Number(rf);}else b.rework=rl("H").value;' +
     ' rcall(rf?"POST":"PUT",rf?"/api/rework":"/api/entries/"+rid,b,function(x){var d=new Date(x.work_date),n=(d.getUTCDay()+6)%7;go({week:new Date(d-n*864e5).toISOString().slice(0,10),day:n,id:x.id});});});' +
     'rl("K").onclick=function(){if(!sure){sure=true;this.textContent="Yes, remove it";return;}rcall("DELETE","/api/entries/"+rid,null,function(){sessionStorage.setItem("reoScroll",String(window.scrollY));location.replace("/board?week="+W+"&day="+D);});};' +
-    // Arriving from "Show me" or a move: point the panel out
-    'var hl=new URLSearchParams(location.search).get("hl");if(hl){var hb=document.querySelectorAll(".bar[data-id=\\""+Number(hl)+"\\"]");hb.forEach(function(b){b.classList.add("hl");});if(hb[0])hb[0].scrollIntoView({block:"center"});history.replaceState(null,"","/board?week="+W+"&day="+D);}' +
+    // ----- folding teams: remembered on this device. "Hide empty teams" folds whichever teams have nothing on that day -----
+    'var FS={empty:false,shut:[]},opened={};try{var fs=JSON.parse(localStorage.getItem("reoTeams")||"null");if(fs&&fs.shut&&fs.shut.indexOf)FS=fs;}catch(e){}' +
+    'function fold(){var busy=!!document.querySelector(".team[data-t]:not(.idle)");document.querySelectorAll(".team[data-t]").forEach(function(s){var t=s.dataset.t,off=!opened[t]&&(FS.shut.indexOf(t)>=0||(FS.empty&&busy&&s.classList.contains("idle"))),b=s.querySelector(".tg"),w=(off?"Open ":"Fold ")+s.getAttribute("aria-label");' +
+    ' s.classList.toggle("shut",off);b.setAttribute("aria-expanded",String(!off));b.setAttribute("aria-label",w);b.title=w;});' +
+    ' var f=document.getElementById("fold"),any=document.querySelector(".team.shut");f.textContent=any||FS.empty?"Show all teams":"Hide empty teams";f.setAttribute("aria-pressed",String(!!any||FS.empty));}' +
+    'function keep(){try{localStorage.setItem("reoTeams",JSON.stringify(FS));}catch(e){}}' +
+    'document.querySelectorAll(".tg").forEach(function(b){b.addEventListener("click",function(){var s=b.closest(".team"),t=s.dataset.t;close();shut();' +
+    ' if(s.classList.contains("shut")){FS.shut=FS.shut.filter(function(x){return x!==t;});opened[t]=true;}else{delete opened[t];FS.shut=FS.shut.filter(function(x){return x!==t;}).concat(t);}keep();fold();});});' +
+    'document.getElementById("fold").onclick=function(){close();shut();opened={};FS=document.querySelector(".team.shut")||FS.empty?{empty:false,shut:[]}:{empty:true,shut:[]};keep();fold();};' +
+    'fold();' +
+    // Arriving from "Show me" or a move: point the panel out, opening its team if it's folded
+    'var hl=new URLSearchParams(location.search).get("hl");if(hl){var hb=document.querySelectorAll(".bar[data-id=\\""+Number(hl)+"\\"]");hb.forEach(function(b){b.classList.add("hl");opened[b.closest(".team").dataset.t]=true;});fold();if(hb[0])hb[0].scrollIntoView({block:"center"});history.replaceState(null,"","/board?week="+W+"&day="+D);}' +
     '})();</script>';
 
   const css = '<style>' +
@@ -426,7 +440,11 @@ function renderBoard(plan, day, prev) {
     '.thead b{display:block;font-size:14px;font-weight:600;line-height:18px}.thead span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:11px;line-height:13px;color:#4B5563}.thead span.add{color:#6B7280}a.thead:hover{background:#F6F7F8}' +
     '.lanes{display:flex;border-bottom:1px solid #D1D5DB}.lanes span{flex:1;font-size:10px;font-weight:600;text-align:center;line-height:18px}' +
     '.ts{box-sizing:border-box;text-align:right;padding-right:8px;font-size:10px;color:#6B7280}.ts.hr{font-size:11px;font-weight:600;color:#1F2328}' +
-    '.team{flex:1 1 0;border-left:1px solid #D1D5DB;display:flex;flex-direction:column}' +
+    '.team{flex:1 1 0;position:relative;border-left:1px solid #D1D5DB;display:flex;flex-direction:column}.team .thead{padding-right:28px}' +
+    '.tg{position:absolute;top:4px;right:3px;z-index:2;width:26px;height:26px;padding:0;border:none;border-radius:6px;background:none;color:#4B5563;cursor:pointer;font-family:inherit}.tg i{font-style:normal;font-size:18px;line-height:24px}.tg span{display:none}.tg:hover{background:#E5E7EB}' +
+    '@media screen{.team.shut{flex:0 0 34px!important;min-width:34px!important;background:#F6F7F8}.team.shut>*:not(.tg){visibility:hidden}.team.shut .lanes,.team.shut .thead,.team.shut .tbody,.team.shut .tot{overflow:hidden}' +
+    '.team.shut .tg{top:0;left:0;right:0;bottom:0;width:100%;height:100%;border-radius:0;display:flex;flex-direction:column;align-items:center;gap:8px;padding-top:8px}.team.shut .tg i{transform:rotate(180deg);line-height:20px}' +
+    '.team.shut .tg span{display:block;writing-mode:vertical-rl;font-size:13px;color:#1F2328;white-space:nowrap}.team.shut .tg b{font-weight:600}}' +
     '.tbody{position:relative;cursor:pointer;background-image:linear-gradient(#ECEEF0 1px,transparent 1px)}' +
     '.brk,.ts.br{background:#F1F2F4}.brk{position:absolute;left:0;right:0}' +
     '.bar{position:absolute;box-sizing:border-box;border:1px solid;border-radius:4px;overflow:hidden;text-decoration:none;text-align:center;font-size:11px;line-height:13px;z-index:1}' +
@@ -451,7 +469,7 @@ function renderBoard(plan, day, prev) {
     '.epg{display:grid;grid-template-columns:1.15fr 1fr 1.25fr;gap:8px}.epg.four{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:1fr}.epg.one{grid-template-columns:1fr 1.6fr}.epg [hidden],.epb [hidden],#rw [hidden]{display:none!important}.epg label{font-size:12px;color:#374151;display:flex;flex-direction:column;gap:3px;min-width:0}.epg input,.epg select{font-family:inherit;font-size:13px!important;padding:7px 6px!important;border:1px solid #9CA3AF;border-radius:8px;background:#fff;width:100%;box-sizing:border-box;height:36px}' +
     '.epb{display:flex;justify-content:space-between;gap:8px}.epb button{font-family:inherit;font-size:14px;font-weight:500;border-radius:8px;padding:8px 16px;cursor:pointer;border:1px solid #D1D5DB;background:#fff}.epb .go{background:#253C5A;border-color:#253C5A;color:#fff}.epb .rm{color:#B91C1C}' +
     '.none2{font-size:13px;color:#4B5563;padding:6px}' +
-    '@media print{.top,.print,.bbar form,.days,.qp,.slotmark,.hov,.team.idle,.add{display:none!important}.main{padding:0}body{background:#fff}' +
+    '@media print{.top,.print,.tg,.bbar form,.days,.qp,.slotmark,.hov,.team.idle,.add{display:none!important}.main{padding:0}body{background:#fff}' +
     '.boardwrap{overflow:visible;border:none}.board{zoom:.9;width:100%;min-width:0}.team{min-width:0!important}@page{size:A3 landscape;margin:8mm}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}' +
     '</style>';
   return { body: body, css: css };
