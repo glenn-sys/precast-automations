@@ -61,6 +61,9 @@ async function main() {
   ok('a blank job is filled from the Production Board, under the same name', r.byJob[0].name === '1175 - Example Ave' && r.byJob[0].hours === 10, r.byJob);
   ok('a panel it can\'t place says so', r.byJob.some(function (q) { return q.name === 'Job not known' && q.hours === 1; }), r.byJob);
 
+  const who = function (n) { return r.byStaff.filter(function (q) { return q.name === n; })[0]; };
+  ok('by staff: full hours for each person named, as the workbook does', who('Ann').hours === 10 && who('Ann').count === 2 && who('Bob').hours === 4 && r.byStaff[0].name === 'Ann', r.byStaff);
+
   console.log('Added on the Board');
   const p = (await call('POST', '/api/entries', { week: '2026-12-14', day: 2, team_id: 1, ref: 'A5' })).result;
   x = await call('POST', '/api/rework', { entry_id: p.id, work_date: '2026-12-16', team_id: 1, hours: 2.5, issue: 'Bars not tied securely', who: ['Cal'] });
@@ -70,7 +73,9 @@ async function main() {
 
   console.log('Pages');
   const h = await (await fetch(base + '/rework?weeks=0')).text();
-  ok('page opens, with no totals by person', /By reason/.test(h) && /By job/.test(h) && /Tied incorrectly/.test(h) && !/By person|offender/i.test(h));
+  ok('page opens, with reason, job and staff tables', /By reason/.test(h) && /By job/.test(h) && /By staff member/.test(h) && /Tied incorrectly/.test(h));
+  await call('POST', '/api/rework', { ref: 'A5', work_date: '2026-12-17', team_id: 1, hours: 3, issue: 'Detail sheet wrong', who: ['Cal'] });
+  r = await get(); ok('hours from a wrong detail sheet are shown apart', who('Cal').sheet === 3 && who('Cal').hours === 6.5, who('Cal'));
   ok('it\'s under More', />Rework<\/a>/.test(await (await fetch(base + '/board')).text()));
   const tr = await (await fetch(base + '/trends')).text(); ok('Trends still opens', /Trends|No weeks/.test(tr));
   const ld = await (await fetch(base + '/load')).text();

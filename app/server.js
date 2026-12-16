@@ -4,7 +4,7 @@
 //   /plan      Plan form: the older way to add and edit entries (the Board links here to edit, as /?week=&day=&team=&entry=)
 //   /board     Board: one day on a 15-minute timeline (teams across, Budget/Est/Actual/Rework lanes, flags)
 //   /trends    Trends (Paul): budget vs actual by week, kg per hour, how each job ran, Actuals filled in, rework
-//   /rework    Rework (Paul): every rework entry, with totals by reason and by job
+//   /rework    Rework (Paul): every rework entry, with totals by reason, by job and by staff member
 //   /week      Week view: whole week, all teams side by side, flags shown
 //   /budget    Budget view (Paul): every panel in a week, planned vs Production Board budget, by job, Export to Excel
 //   /status    Database and Production Board status
@@ -1989,10 +1989,23 @@ async function getRework(weeksBack) {
     });
     return Object.keys(t).map(function (k) { return t[k]; }).sort(function (a, b) { return b.hours - a.hours || b.count - a.count || (a.name < b.name ? -1 : 1); });
   }
+  // By staff member: the full hours count for each person named, the same as the workbook's Rework Log.
+  // sheet = the part where the reason was a wrong detail sheet, which isn't the steel fixer's doing.
+  const people = {};
+  rows.forEach(function (x) {
+    (x.who ? x.who.split(', ') : ['No name given']).forEach(function (n) {
+      const k = n.toLowerCase();
+      if (!people[k]) people[k] = { name: n, hours: 0, sheet: 0, count: 0 };
+      people[k].hours = r2(people[k].hours + x.hours); people[k].count++;
+      if (x.reason === 'Detail sheet wrong') people[k].sheet = r2(people[k].sheet + x.hours);
+    });
+  });
+  const byStaff = Object.keys(people).map(function (k) { return people[k]; })
+    .sort(function (a, b) { return b.hours - a.hours || b.count - a.count || (a.name < b.name ? -1 : 1); });
   let total = 0;
   rows.forEach(function (x) { total += x.hours; });
   unlogged.hours = r2(unlogged.hours);
-  return { weeks: weeksBack, total: r2(total), rows: rows, byReason: totalBy('reason'), byJob: totalBy('job'), unlogged: unlogged,
+  return { weeks: weeksBack, total: r2(total), rows: rows, byReason: totalBy('reason'), byJob: totalBy('job'), byStaff: byStaff, unlogged: unlogged,
     logRead: log.length ? nzTime(log[0].imported_at) : '' };
 }
 

@@ -5,7 +5,7 @@ Last updated: 16 Dec 2026, 3:45pm.
 **For a new chat:** read this, `CLAUDE.md` and `DEMO-RULES.md`, then wait for Glenn's instruction. Don't start any task on your own. The step-by-step plan is `claude/reo-planner-build-plan.md` in the claude.ai Project "Precast" (not in this repo). Paul's brief is `claude/demo-build-handover.md` in the same place.
 
 ## Where things stand
-- **Live: https://precast-reo-demo-gsa9ewerhsb5caen.newzealandnorth-01.azurewebsites.net/** on the live database `reo-demo`. The branch `reo-planner-build` is ahead of `main`: folding teams, waiting for Glenn's OK.
+- **Live: https://precast-reo-demo-gsa9ewerhsb5caen.newzealandnorth-01.azurewebsites.net/** on the live database `reo-demo`. The branch `reo-planner-build` is ahead of `main`: folding teams, and rework by staff member, waiting for Glenn's OK.
 - Plan steps 1, 2, 3 and 5 are done and live: locked budget, click to plan, change on the Board, long cages.
 - Approvals are switched off. The Board is stripped back to planning only (Glenn, 16 Dec).
 - Emerson isn't using it yet. Glenn is sending Paul an email and a short user guide; ask Glenn whether it has gone and what Paul said.
@@ -47,7 +47,7 @@ Last updated: 16 Dec 2026, 3:45pm.
   - `node test/move-and-carry.js` (20 checks)
   - `node test/approvals-off.js` (7 checks)
   - `node test/rework.js` (27 checks)
-  - `node test/rework-log.js` (16 checks)
+  - `node test/rework-log.js` (18 checks)
   - `node test/follow-workbook.js` (15 checks)
 - `test/stand-in-db.js` fakes the database in memory, so nothing touches Azure. An unknown query throws: add it there when the code gains a new one.
 - Build on `reo-planner-build`. **Ask Glenn before every push to `main`:** a push that changes `app/` updates the live app (about 1.5 minutes, then 1 to 2 more to restart).
@@ -58,12 +58,11 @@ Last updated: 16 Dec 2026, 3:45pm.
 1. **Rework: live since 16 Dec, about 3pm (Glenn OK'd it).** To refresh from the workbook, press "Import from SharePoint now" on `/load` once, so the old rework bars get their panel numbers (it only fills blanks) and the Rework Log comes in.
    - How it works: click a panel, **Add rework**: hours, start, team, day, Reason (required), Who. It saves as its own red bar, like the workbook. Click a red bar to change or remove it. A Rework total always shows under Planned.
    - Reasons are in `app/rework-issues.js`, copied from the live workbook's Lists tab (89 reasons, 8 headings; headings can't be picked).
-   - **Rework page** (`/rework`, under More): total, by reason, by job, every entry; last 4 weeks, 3 months, 6 months or all. No totals by person until Paul decides. Trends' rework chart uses the same list.
+   - **Rework page** (`/rework`, under More): total, by reason, by job, every entry; last 4 weeks, 3 months, 6 months or all. By staff member too (Glenn asked, 16 Dec): full hours for each person named, as the workbook does, with the part from a wrong detail sheet shown apart. Names are counted as typed, so Johnathon and Jonathan are two people. Trends' rework chart uses the same list.
    - **Rework Log import:** the same import button also reads the workbook's Rework Log tab into `rework_log` (a copy, replaced each time; never wiped if the tab is missing) and gives matching red bars their reason. Check after the first import: 91 hrs, 21 lines, 12 Oct to 9 Nov.
    - Nothing is counted twice: the log counts, not the workbook's red bars. If a panel's rework for a day is added in the app, that's used instead of the log's line. Red bars that never made the log are shown as "not counted".
    - First live import, 16 Dec 3:04pm: 91 hrs, 21 lines, matches the log. GE38 (9 Nov) got its panel number. The other 19 old red bars (43 hrs: 15 in the week of 12 Oct, 4 in the week of 2 Nov) have **no panel number in the workbook**: only hours were typed (checked 16 Dec with the import's `reworkUnnamed` report). They show as "Rework" on the Board. Nothing to fix in the app. The live workbook also has a new 1 hr rework on Mon 14 Dec, Team 4 (no panel, not in the log); it came in with the first workbook update.
    - **Live since 16 Dec, about 3:25pm:** bars showing each person's hours and rework drawn at full length, that report, a clearer note on the Rework page, and two fixes to the rework box (Enter on a panel no longer tries to save; Save stays on screen).
-   - For Paul: whether drawing mistakes count against the steel fixer, and whether to total by person (no sign-in, so anyone with the link would see it).
 2. **Staff on the Board** (plan step 4), with "Same as yesterday". Then the old form can go. Until then it still lets someone add hours with no panel number.
 3. **Panel list with "tied on"** (step 6). Fix the Budget and Week views with it: they check one week at a time, so a cage split over two weeks wrongly reads "Under".
 4. **Week summary**, budget vs labour (step 7).
