@@ -59,11 +59,17 @@ async function main() {
   crew('2026-12-14', 1, 2); crew('2026-12-15', 1, 2);
   a = (await add('BIG', 0, 1, { start: '06:00' })).result;
   let mon = await bars(0); let tue = await bars(1);
-  ok('30 hrs, 2 people: Monday fills and says it continues', /30 hrs/.test(mon[0].text) && /continues Tue/.test(mon.map(function (b) { return b.text; }).join(' ')), mon);
+  ok('30 hrs, 2 people: Monday fills and says it continues', /15 hrs/.test(mon[0].text) && /30 total/.test(mon[0].text) && /continues Tue/.test(mon.map(function (b) { return b.text; }).join(' ')), mon);
   // 15 h each; 10.5 h fit between 6:00 and 6:45 less three 45-minute breaks; 4.5 h left: 6:00-9:00, 9:45-11:15
   ok('Tuesday carries on to 11:15am', /continued/.test(tue[0].text) && /11:15am/.test(tue[tue.length - 1].text) && tue[0].id === a.id, tue);
   ok('nothing on Wednesday', (await bars(2)).length === 0, await bars(2));
   ok('one entry, budget counted once', standIn.db.entries.length === 1 && (await call('GET', '/api/budget?week=' + W)).result.totals.planned === 30);
+  await add('SMALL', 2, 1, { start: '06:00' });
+  let wed = (await bars(2))[0];
+  ok('4 hrs shows as 2 hrs each, 4 total (no staff set: halved, as the workbook does)', /2 hrs/.test(wed.text) && /4 total/.test(wed.text), wed);
+  crew('2026-12-16', 1, 1); wed = (await bars(2))[0];
+  ok('one person on the team: not split', /4 hrs/.test(wed.text) && !/total/.test(wed.text), wed);
+  await call('DELETE', '/api/entries/' + wed.id);
   await add('SMALL', 1, 1, { start: '' });
   tue = await bars(1);
   ok('a panel with no start time queues after it', tue.some(function (b) { return /SMALL/.test(b.title) && /11:15am to/.test(b.title); }), tue.map(function (b) { return b.title; }));

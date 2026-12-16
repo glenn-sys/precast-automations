@@ -42,6 +42,7 @@ async function main() {
   console.log('The Board');
   let h = await html('/board?week=' + W + '&day=2');
   ok('red bar shows the panel, reason and who', /title="R1 · Rework 3 hrs[^"]*Bars installed in the wrong position · Ann, Bob"/.test(h), (h.match(/title="[^"]*Rework[^"]*"/g) || []));
+  ok('rework isn\'t split: 3 hrs from 10:00am runs to 1:00pm', /title="R1 · Rework 3 hrs · 10:00am to 1:00pm/.test(h), h.match(/title="R1[^"]*"/g));
   ok('3 + 3 hrs in the Rework total', /class="tot rw">6</.test(h), h.match(/class="tot rw"[^<]*</g));
   const empty = await html('/board?week=' + W + '&day=3');
   ok('every team has a Rework column, even with none that day', (empty.match(/class="rwcol"/g) || []).length === 9 && (empty.match(/>Rework<\/span>/g) || []).length === 9, (empty.match(/class="rwcol"/g) || []).length);

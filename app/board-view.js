@@ -16,7 +16,7 @@ const LANES = [
   { k: 'b', field: 'budget', name: 'Budget', fill: '#BFDBFE', dark: '#8FBDF7', edge: '#1D4ED8', ink: '#1E3A8A' },
   { k: 'e', field: 'est', name: 'Est', fill: '#FDE68A', dark: '#FBCB45', edge: '#B45309', ink: '#78350F' },
   { k: 'a', field: 'actual', name: 'Actual', fill: '#86EFAC', dark: '#4FD685', edge: '#15803D', ink: '#14532D' },
-  { k: 'r', field: 'rework', name: 'Rework', fill: '#FCA5A5', dark: '#F98080', edge: '#B91C1C', ink: '#7F1D1D' }
+  { k: 'r', field: 'rework', name: 'Rework', fill: '#FCA5A5', dark: '#F98080', edge: '#B91C1C', ink: '#7F1D1D', whole: true } // not split between the team: the workbook draws rework at its full hours
 ];
 const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const LONG_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -59,7 +59,7 @@ function workPieces(start, minutes) {
 // One lane of one team: bars from each entry's own start time (no start: straight after the previous bar).
 // Bars that overlap by more than 30 minutes go side by side; a small overlap just trims the earlier bar.
 function layLane(list, lane, people, carried) {
-  const n = Math.max(1, people);
+  const n = lane.whole ? 1 : Math.max(1, people);
   const bars = [];
   let cursor = DAY_START;
   // What's left of a long cage from the day before goes first, from the start of the day
@@ -119,7 +119,7 @@ function carriedInto(teamId, day, plan, prev) {
     const next = {};
     LANES.forEach(function (l) {
       next[l.k] = layLane(list, l, people, carry[l.k]).bars.filter(function (b) { return b.end > DAY_END + RUNS_ON; })
-        .map(function (b) { return { e: b.e, hrs: (b.end - Math.max(DAY_END, b.start)) / 60 * people }; });
+        .map(function (b) { return { e: b.e, hrs: (b.end - Math.max(DAY_END, b.start)) / 60 * (l.whole ? 1 : people) }; });
     });
     carry = next;
   });
@@ -202,6 +202,7 @@ function renderBoard(plan, day, prev) {
     lanes.forEach(function (lane, li) {
       const laneLeft = weight.slice(0, li).reduce(function (a, b) { return a + b; }, 0) / wide * 100;
       const laid = layLane(list, lane, people, carry[lane.k]);
+      const split = lane.whole ? 1 : people;
       const laneW = weight[li] / wide * 100;
       laid.bars.forEach(function (b) {
         const e = b.e;
@@ -215,7 +216,7 @@ function renderBoard(plan, day, prev) {
           rw: isRw, issue: e.rework_issue || '', who: e.rework_who || '', end: was ? was.end : Math.min(Math.ceil(b.end / slot) * slot, DAY_END - slot) };
         const vis = b.pieces.filter(function (p) { return p[0] < DAY_END; }).map(function (p) { return [p[0], Math.min(p[1], DAY_END)]; });
         const name = e.ref || (isRw ? 'Rework' : 'Other work'); // hours with no panel number
-        const title = name + (b.carried ? ' (continued from the day before)' : '') + (lane.k === 'b' && e.kg ? ' · ' + fmtKg(e.kg) + ' kg' : '') + ' · ' + lane.name + ' ' + fmt(b.hrs) + ' hrs' + (people > 1 ? ' ÷ ' + people + ' = ' + b.each + ' hrs each' : '') +
+        const title = name + (b.carried ? ' (continued from the day before)' : '') + (lane.k === 'b' && e.kg ? ' · ' + fmtKg(e.kg) + ' kg' : '') + ' · ' + lane.name + ' ' + fmt(b.hrs) + ' hrs' + (split > 1 ? ' ÷ ' + split + ' = ' + b.each + ' hrs each' : '') +
           ' · ' + clock(b.start) + ' to ' + clock(b.end) + (b.guessed ? ' (no start time: placed after the previous one)' : '') +
           (lane.k === 'r' && e.rework_issue ? ' · ' + e.rework_issue : '') + (lane.k === 'r' && e.rework_who ? ' · ' + e.rework_who : '');
         const ends = over ? 'continues ' + DAY_NAMES[day === 5 ? 0 : day + 1] : clock(b.end);
@@ -224,9 +225,12 @@ function renderBoard(plan, day, prev) {
           const h = Math.max(15, y(p[1]) - y(p[0]));
           let inner = '';
           if (first) inner += '<b>' + esc(name) + '</b>';
-          if (first && h >= 34) inner += '<span>' + (b.carried ? 'continued' : fmt(b.hrs) + ' hrs') + '</span>';
-          if (first && !b.carried && lane.k === 'b' && e.kg && h >= 48) inner += '<span>' + fmtKg(e.kg) + ' kg</span>';
-          if (last && !b.trimmed && h >= (first ? (lane.k === 'b' && e.kg && !b.carried ? 66 : 52) : 17)) inner += '<span class="end">' + ends + '</span>';
+          // Like the workbook, the bar shows each person's hours (17 hrs for a team of 2 reads 8.5 hrs). The panel's total sits under it.
+          const lines = !first ? [] : b.carried ? ['continued'] : [fmt(b.each) + ' hrs']
+            .concat(split > 1 ? [fmt(b.hrs) + ' total'] : [], lane.k === 'b' && e.kg ? [fmtKg(e.kg) + ' kg'] : []);
+          let shown = first ? 1 : 0;
+          lines.forEach(function (t) { if (h >= 6 + 14 * (shown + 1)) { inner += '<span>' + t + '</span>'; shown++; } });
+          if (last && !b.trimmed && h >= (first ? 10 + 14 * (shown + 1) : 17)) inner += '<span class="end">' + ends + '</span>';
           body += '<div class="bar' + (first && !b.carried ? '' : ' cont') + '" role="button" tabindex="0" data-id="' + e.id + '" title="' + esc(title) + '"' +
             ' style="left:calc(' + left.toFixed(2) + '% + 3px);width:calc(' + w.toFixed(2) + '% - 6px);top:' + (y(p[0]) + 1) + 'px;height:' + (h - 1) + 'px;' +
             'background:' + (shade[keyOf(e)] ? lane.dark : lane.fill) + ';border-color:' + lane.edge + ';color:' + lane.ink + '">' + inner + '</div>';
@@ -427,7 +431,7 @@ function renderBoard(plan, day, prev) {
     '.tbody{position:relative;cursor:pointer;background-image:linear-gradient(#ECEEF0 1px,transparent 1px)}' +
     '.brk,.ts.br{background:#F1F2F4}.brk{position:absolute;left:0;right:0}' +
     '.bar{position:absolute;box-sizing:border-box;border:1px solid;border-radius:4px;overflow:hidden;text-decoration:none;text-align:center;font-size:11px;line-height:13px;z-index:1}' +
-    '.bar{cursor:pointer}.bar.sel,.bar.hl{outline:3px solid #253C5A;z-index:2}.bar:hover{filter:brightness(.95)}.bar b{display:block;font-size:12px;font-weight:700;line-height:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bar span{display:block}' +
+    '.bar{cursor:pointer}.bar.sel,.bar.hl{outline:3px solid #253C5A;z-index:2}.bar:hover{filter:brightness(.95)}.bar b{display:block;font-size:12px;font-weight:700;line-height:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bar span{display:block;white-space:nowrap;overflow:hidden}' +
     '.bar.cont{border-top-style:dashed}.bar .end{position:absolute;left:0;right:0;bottom:1px}' +
     '.tot{box-sizing:border-box;height:26px;line-height:25px;border-top:1px solid #D1D5DB;text-align:center;font-size:13px;font-weight:600}.tot.lab{font-weight:400;color:#4B5563}.times .tot{font-size:11px;font-weight:600;text-align:right;padding-right:8px}.times .tot.lab{font-weight:400}' +
     '.hov,.slotmark{position:absolute;left:3px;right:3px;box-sizing:border-box;border-radius:4px;pointer-events:none}.hov{font-size:11px;line-height:18px;text-align:center;background:#E8EDF3;color:#253C5A}.hov.r{background:#FEE2E2;color:#7F1D1D;font-size:10px;white-space:nowrap}.rwcol{position:absolute;top:0;bottom:0;right:0;background:rgba(252,165,165,.09);border-left:1px solid #F3D6D6;box-sizing:border-box;pointer-events:none}.qpr[hidden]{display:none}.slotmark{background:rgba(37,60,90,.15);border:1.5px solid #253C5A;z-index:2}' +
