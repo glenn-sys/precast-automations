@@ -1,6 +1,6 @@
 // Board: one day on a 15-minute timeline, like the Reo Digital Planning Board day tab.
 // Time runs down the left; each team is a column with its staff. Each bar starts at its entry's start time and is the
-// hours divided by the people on the team (Paul, 14 Dec). Bars pause over smoko and the team meeting.
+// hours divided by 2, as the workbook does. Bars pause over smoko and the team meeting.
 // Click an empty time to plan a panel there; click a bar to open it, or to add rework to it. Rework is its own red bar with a reason.
 
 const reworkIssues = require('./rework-issues');
@@ -100,8 +100,8 @@ function layLane(list, lane, people, carried) {
   return { bars: bars, cols: Math.max(1, colEnds.length) };
 }
 
-// No staff set yet: the workbook always divides by 2, so do the same until names go in.
-const DEFAULT_PEOPLE = 2;
+// Hours are always divided by 2, whoever is on the team, the same as the workbook (Glenn, 16 Dec).
+const SPLIT = 2;
 const RUNS_ON = 3; // minutes past the end of the day before a bar counts as running on
 
 // Long cages run into the next day (Paul, 15 Dec): whatever doesn't fit by 6:45pm carries on from 6:00am on that team's next day.
@@ -114,8 +114,7 @@ function carriedInto(teamId, day, plan, prev) {
   let carry = {};
   steps.forEach(function (st) {
     const list = st.p.entries.filter(function (e) { return e.day === st.d && e.team_id === teamId; });
-    const crew = (st.p.crew || []).filter(function (c) { return c.day === st.d && c.team_id === teamId; })[0];
-    const people = crew && crew.members.length ? crew.members.length : DEFAULT_PEOPLE;
+    const people = SPLIT;
     const next = {};
     LANES.forEach(function (l) {
       next[l.k] = layLane(list, l, people, carry[l.k]).bars.filter(function (b) { return b.end > DAY_END + RUNS_ON; })
@@ -176,7 +175,7 @@ function renderBoard(plan, day, prev) {
   plan.teams.forEach(function (t) {
     const lanes = lanesBy[t.id];
     const members = crewBy[t.id] || [];
-    const people = members.length || DEFAULT_PEOPLE;
+    const people = SPLIT;
     const carry = carryBy[t.id];
     let any = false;
     const list = dayEntries.filter(function (e) { return e.team_id === t.id; });
@@ -245,7 +244,7 @@ function renderBoard(plan, day, prev) {
     lanes.forEach(function (l, i) { laneHead += '<span style="flex:' + weight[i] + ' 1 0;color:' + l.ink + '">' + l.name + '</span>'; });
 
     cols += '<section class="team' + (any ? '' : ' idle') + '" aria-label="' + esc(t.name) + '" style="flex-grow:' + wide.toFixed(1) + ';min-width:' + Math.max(118, Math.round(wide * 58)) + 'px">' +
-      '<a class="thead" href="' + planLink + '#crew" title="' + esc(names ? names + ' (click to change)' : 'Set who is on ' + t.name + ' (hours are split by ' + DEFAULT_PEOPLE + ' until then)') + '"><b>' + esc(t.name) + '</b>' +
+      '<a class="thead" href="' + planLink + '#crew" title="' + esc(names ? names + ' (click to change)' : 'Set who is on ' + t.name) + '"><b>' + esc(t.name) + '</b>' +
       '<span' + (names ? '' : ' class="add"') + '>' + esc(names || '+ staff') + '</span></a>' +
       '<div class="lanes">' + laneHead + '</div>' +
       '<div class="tbody" data-team="' + t.id + '" data-name="' + esc(t.name) + '" data-rw="' + reworkAt.toFixed(2) + '" style="height:' + height + 'px;background-size:100% ' + (rowPx * 4) + 'px">' + body + '</div>' +

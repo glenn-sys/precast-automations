@@ -29,7 +29,7 @@ Last updated: 16 Dec 2026, 3:10pm.
 - A panel with 0 hours on the Production Board can go in once, with a budget of 0.
 - **Rework never touches the budget.** A rework entry has rework hours and no budget (`isRework`), so it's left out of Planned, what's left on a panel, and the budget checks. Same as the workbook: Budget hours = the Budget columns, Actual hours = labour hours, Diff = Budget - Actual. Rework isn't added or taken off; its time is already inside labour, so it shows up as going over.
 - The workbook holds rework in two places typed separately (the red bars and the Rework table that feeds the Rework Log), and they disagree: 47 hrs against 91 hrs, 12 Oct to 14 Nov.
-- **Bars show each person's hours, like the workbook** (Paul, 16 Dec): a 17 hr panel on a team of 2 reads "8.5 hrs", with "17 total" under it. Split by the names on the team; no staff set, by 2. The workbook always divides by 2, even for 1 or 3 people; Paul said on 15 Dec he wants the real head count.
+- **Bars show each person's hours, like the workbook** (Paul, 16 Dec): a 17 hr panel on a team of 2 reads "8.5 hrs", with "17 total" under it. **Always divided by 2, whoever is on the team** (Glenn, 16 Dec), the same as the workbook. `SPLIT` in `board-view.js`. (On 15 Dec Paul had talked about using the real head count; this replaces it.)
 - Rework isn't split: the workbook draws it at its full hours (`whole` in `LANES`).
 - Carry-over doesn't know about public holidays.
 - Changes save one at a time, so a double click can't add a panel twice. Every change goes to `audit_log`.

@@ -68,14 +68,14 @@ async function main() {
   let wed = (await bars(2))[0];
   ok('4 hrs shows as 2 hrs each, 4 total (no staff set: halved, as the workbook does)', /2 hrs/.test(wed.text) && /4 total/.test(wed.text), wed);
   crew('2026-12-16', 1, 1); wed = (await bars(2))[0];
-  ok('one person on the team: not split', /4 hrs/.test(wed.text) && !/total/.test(wed.text), wed);
+  ok('still halved with one person on the team', /2 hrs/.test(wed.text) && /4 total/.test(wed.text), wed);
   await call('DELETE', '/api/entries/' + wed.id);
   await add('SMALL', 1, 1, { start: '' });
   tue = await bars(1);
   ok('a panel with no start time queues after it', tue.some(function (b) { return /SMALL/.test(b.title) && /11:15am to/.test(b.title); }), tue.map(function (b) { return b.title; }));
   crew('2026-12-15', 1, 2);
   tue = (await bars(1)).filter(function (b) { return b.id === a.id; });
-  ok('4 people on Tuesday finish it sooner (8:15am)', /8:15am/.test(tue[tue.length - 1].text), tue);
+  ok('and with 4 people: still 11:15am', /11:15am/.test(tue[tue.length - 1].text), tue);
 
   standIn.reset(PANELS);
   await add('HUGE', 4, 3, { start: '06:00' }); // Friday, no staff set: divided by 2, as the workbook does. 25 h each: Fri 10.5, Sat 10.5, Mon 4
