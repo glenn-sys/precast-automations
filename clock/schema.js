@@ -6,6 +6,7 @@
 //   shifts        one clock-in to one clock-out
 //   time_entries  the shift cut into back-to-back pieces, one per task. Each piece ends the moment the next one starts,
 //                 so the task hours always add up to the clocked hours.
+//   job_scopes, job_budget_hours  what's in scope for a job and the hours allowed for each type of work
 //   clock_photos  the photo taken at each clock-in and clock-out
 //
 // time_entries keeps its own copy of the job, panel and cast date. The Production Board copy stores a panel by its date and bed,
@@ -24,7 +25,9 @@ const STEPS = [
     " work_type NVARCHAR(10) NOT NULL, hours_kind NVARCHAR(20) NOT NULL DEFAULT 'normal', job_number NVARCHAR(50) NULL, ref NVARCHAR(100) NULL, cast_date DATE NULL," +
     ' production_item_id INT NULL, note NVARCHAR(200) NULL, started_at DATETIME2 NOT NULL, ended_at DATETIME2 NULL)',
     'CREATE INDEX ix_time_shift ON time_entries (shift_id)',
-    'CREATE INDEX ix_time_job ON time_entries (job_number, ref)']
+    'CREATE INDEX ix_time_job ON time_entries (job_number, ref)'],
+  ['job_scopes', 'CREATE TABLE job_scopes (job_number NVARCHAR(50) NOT NULL PRIMARY KEY, name NVARCHAR(100) NULL, scope NVARCHAR(MAX) NULL, updated_by NVARCHAR(100) NOT NULL, updated_at DATETIME2 NOT NULL)'],
+  ['job_budget_hours', 'CREATE TABLE job_budget_hours (job_number NVARCHAR(50) NOT NULL REFERENCES job_scopes(job_number), work_type NVARCHAR(10) NOT NULL, hours DECIMAL(12,2) NOT NULL, PRIMARY KEY (job_number, work_type))']
 ];
 
 // Added after the tables were first made

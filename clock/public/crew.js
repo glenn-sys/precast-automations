@@ -57,7 +57,7 @@ function wireTasks() {
         let r;
         try { r = await api('/api/work?type=' + encodeURIComponent(type) + '&q=' + encodeURIComponent(box.querySelector('input').value.trim())); } catch (e) { return; }
         if (mine !== turn) return;
-        const list = r.jobs.map(function (j) { return { kind: 'job', job: j }; }).concat(r.panels).slice(0, 8);
+        const list = r.jobs.map(function (j) { return { kind: 'job', job: j.job }; }).concat(r.panels).slice(0, 8);
         box.querySelector('.picks').innerHTML = list.map(function (p, i) { return '<li><button data-i="' + i + '"><div><strong>' + esc(p.ref || 'Job ' + p.job) + '</strong><span>' + (p.ref ? 'Job ' + esc(p.job) + ' · Casts ' + esc(castDay(p.cast)) : 'The whole job, no one panel') + '</span></div></button></li>'; }).join('') || '<li class="mute">Nothing matches.</li>';
         box.querySelectorAll('[data-i]').forEach(function (x) { x.onclick = function () { const p = list[x.dataset.i]; box.save({ task: { kind: p.kind, ref: p.ref, job: p.job, cast: p.cast, work_type: type } }); }; });
       };
@@ -138,17 +138,69 @@ async function reo() {
   $('prev').onclick = function () { reoWeek = isoPlus(reoWeek, -7); draw(); };
   $('next').onclick = function () { reoWeek = isoPlus(reoWeek, 7); draw(); };
 }
+let jobsData = null;
+const jobName = function (j) { return 'Job ' + j.job + (j.name ? ', ' + j.name : ''); };
+function jobForm(j) {
+  const start = j ? (j.is_set ? j.lines.reduce(function (o, l) { if (l.budget !== null) o[l.work_type] = l.budget; return o; }, {}) : j.board) : {};
+  return '<form class="setjob">' + (j ? '' : '<label>Job number<input class="field" name="job" maxlength="50" required></label>') +
+    '<label>Job name<input class="field" name="name" maxlength="100" value="' + esc(j ? j.name : '') + '"></label>' +
+    '<label>What\'s in scope<textarea class="field" name="scope" maxlength="8000">' + esc(j ? j.scope : '') + '</textarea></label>' +
+    '<div><h2>Budget hours</h2>' + (j && !j.is_set && j.on_board ? '<p class="mute">Filled in from the Production Board. Change anything that\'s different.</p>' : '') + '</div><div class="hoursin">' +
+    Object.keys(TYPE_NAMES).filter(function (t) { return t !== 'OTHER'; }).map(function (t) { return '<label>' + esc(TYPE_NAMES[t]) + '<input class="field" type="number" step="any" min="0" inputmode="decimal" name="h-' + esc(t) + '" value="' + (start[t] === undefined ? '' : start[t]) + '"></label>'; }).join('') +
+    '</div><p class="note err" hidden></p><span class="row"><button class="btn">Save budget</button><button type="button" class="linkish cancel">Cancel</button></span></form>';
+}
+function wireForm(box, j, close) {
+  editing = true;
+  const f = box.querySelector('form');
+  f.querySelector('.cancel').onclick = close;
+  f.onsubmit = async function (e) {
+    e.preventDefault();
+    const hours = {};
+    Object.keys(TYPE_NAMES).forEach(function (t) { if (f['h-' + t]) hours[t] = f['h-' + t].value; });
+    const b = f.querySelector('.btn');
+    b.disabled = true;
+    try {
+      jobsData = await api('/api/jobs', { job: j ? j.job : f.job.value, is_new: !j, name: f.name.value, scope: f.scope.value, hours: hours });
+      editing = false;
+      showJobs(j ? j.job : f.job.value.trim());
+    } catch (x) { const m = f.querySelector('.note'); m.textContent = x.message; m.hidden = false; b.disabled = false; }
+  };
+}
+async function budgets() { const r = await api('/api/jobs'); if (tab === 'budget') { jobsData = r; showJobs(); } }
+function showJobs(openJob) {
+  const left = function (l) { return l.budget === null ? '<strong>No budget</strong>' : l.budget - l.used < -0.1 ? '<strong class="over">' + hrs(l.used - l.budget) + ' over</strong>' : '<strong>' + hrs(l.budget - l.used) + ' left</strong>'; };
+  const keep = Array.prototype.map.call(document.querySelectorAll('details.jb[open]'), function (d) { return d.dataset.job; }).concat(openJob ? [openJob.toUpperCase()] : []);
+  $('main').innerHTML = '<div class="row"><h1>Job budgets</h1>' + (jobsData.can_edit ? '<button class="btn" id="newJob">Add a job</button>' : '') + '</div><div id="newBox"></div><section class="panel">' + (jobsData.jobs.map(function (j) {
+    const over = j.used - j.budget > 0.1;
+    return '<details class="jb" data-job="' + esc(j.job.toUpperCase()) + '"><summary class="fc"><div><strong>' + esc(jobName(j)) + '</strong><span>' + (j.is_set ? 'Budget set by ' + esc(j.set_by) : 'Budget from the Production Board') + '</span>' +
+      (j.variation_hours ? '<span class="vary">' + hrs(j.variation_hours) + ' hrs of variations on top</span>' : '') + '</div><div class="use"><span>' + hrs(j.used) + ' of ' + hrs(j.budget) + ' hrs</span><div class="meter' + (over ? ' is-over' : '') + '" aria-hidden="true"><i style="width:' + (j.budget > 0 ? Math.min(100, j.used / j.budget * 100) : j.used > 0 ? 100 : 0) + '%"></i></div></div><div class="diff">' + left(j) + '</div></summary>' +
+      '<div class="in">' + (j.scope ? '<div><h2>Scope</h2><p class="scope">' + esc(j.scope) + '</p></div>' : '') +
+      '<table><thead><tr><th>Work</th><th class="n">Budget</th><th class="n">Used</th><th class="n">Left</th></tr></thead><tbody>' + j.lines.map(function (l) { return '<tr><td>' + esc(TYPE_NAMES[l.work_type]) + '</td><td class="n">' + (l.budget === null ? '–' : hrs(l.budget)) + '</td><td class="n">' + hrs(l.used) + '</td><td class="n">' + left(l) + '</td></tr>'; }).join('') + '</tbody></table>' +
+      (j.variations.length ? '<table><thead><tr><th>Variations, not in the budget</th><th class="n">Hours</th></tr></thead><tbody>' + j.variations.map(function (v) { return '<tr><td>' + esc(v.what) + '</td><td class="n">' + hrs(v.hours) + '</td></tr>'; }).join('') + '</tbody></table>' : '') +
+      (jobsData.can_edit ? '<button class="btn" data-set="' + esc(j.job) + '">' + (j.is_set ? 'Change scope or budget' : 'Set scope and budget') + '</button>' : '') + '</div></details>';
+  }).join('') || '<p class="empty" style="padding-top:18px">No jobs yet.</p>') + '</section>';
+  document.querySelectorAll('details.jb').forEach(function (d) { if (keep.indexOf(d.dataset.job) >= 0) d.open = true; });
+  if (openJob) { const d = document.querySelector('details.jb[open]'); if (d) d.scrollIntoView({ block: 'nearest' }); }
+  const back = function () { editing = false; showJobs(); };
+  if ($('newJob')) $('newJob').onclick = function () { $('newBox').innerHTML = '<section class="panel" style="padding:18px">' + jobForm(null) + '</section>'; wireForm($('newBox'), null, back); $('newBox').querySelector('input').focus(); };
+  document.querySelectorAll('[data-set]').forEach(function (b) {
+    b.onclick = function () { const j = jobsData.jobs.filter(function (x) { return x.job === b.dataset.set; })[0]; const box = b.closest('.in'); box.innerHTML = jobForm(j); wireForm(box, j, back); };
+  });
+}
 async function draw() {
+  $('tabBudget').setAttribute('aria-selected', String(tab === 'budget'));
   $('tabReo').setAttribute('aria-selected', String(tab === 'reo'));
   $('tabTeam').setAttribute('aria-selected', String(tab === 'team'));
   $('tabJobs').setAttribute('aria-selected', String(tab === 'jobs'));
-  try { await (tab === 'team' ? team() : tab === 'reo' ? reo() : jobs()); } catch (e) {
+  try { await (tab === 'team' ? team() : tab === 'reo' ? reo() : tab === 'budget' ? budgets() : jobs()); } catch (e) {
     $('main').innerHTML = '<p class="note err">' + esc(e.message) + '</p>' + (e.code === 401 ? '<p><a href="/">Sign in on the clock first</a></p>' : '');
   }
 }
 $('tabReo').onclick = function () { editing = false; tab = 'reo'; draw(); };
 $('tabTeam').onclick = function () { editing = false; tab = 'team'; draw(); };
-$('tabJobs').onclick = async function () { if (!Object.keys(TYPE_NAMES).length) { try { setTypes((await api('/api/me')).work_types); } catch (e) { /* draw shows why */ } } tab = 'jobs'; draw(); };
+const needTypes = async function () { if (!Object.keys(TYPE_NAMES).length) { try { setTypes((await api('/api/me')).work_types); } catch (e) { /* draw shows why */ } } };
+$('tabJobs').onclick = async function () { await needTypes(); editing = false; tab = 'jobs'; draw(); };
+$('tabBudget').onclick = async function () { await needTypes(); editing = false; tab = 'budget'; draw(); };
 // Keeps itself up to date, unless someone is typing a finish time.
 timer = setInterval(function () { if (!document.hidden && !editing && tab !== 'jobs' && !Array.prototype.some.call(document.querySelectorAll('form input'), function (i) { return i.value || i === document.activeElement; })) draw(); }, 30000);
 draw();

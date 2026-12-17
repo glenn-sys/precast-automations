@@ -12,6 +12,7 @@
 //   GET  /api/my-week?week=
 //   GET  /api/photo/:id
 //   Supervisors only: GET /api/crew?day=   POST /api/shifts/:id/finish { time, reason }   POST /api/entries/:id { hours_kind, variation_note } or { task }   GET /api/hours?from=&to=   GET /api/reo-forecast?week=
+//   GET /api/jobs   job budgets (supervisors look).   Managers only: POST /api/jobs { job, name, scope, hours: { FIX: 120, ... }, is_new }
 // Nothing here writes to a workbook, the Production Board copy or the Reo Planner's tables.
 const http = require('http');
 const fs = require('fs');
@@ -19,6 +20,7 @@ const path = require('path');
 const { IS_TEST_DB } = require('./db');
 const clock = require('./clock');
 const signIn = require('./sign-in');
+const jobs = require('./jobs');
 const { reoForecast } = require('./reo-forecast');
 const { addDemoStaff } = require('./demo-staff');
 
@@ -83,11 +85,16 @@ async function handle(req, res) {
 
   const finish = /^\/api\/shifts\/(\d+)\/finish$/.exec(p);
   const entry = /^\/api\/entries\/(\d+)$/.exec(p);
-  if (p === '/api/crew' || p === '/api/hours' || p === '/api/reo-forecast' || finish || entry) {
-    if (me.role !== 'supervisor') return send(res, 403, { error: 'Only supervisors can see this page.' });
+  if (p === '/api/crew' || p === '/api/hours' || p === '/api/reo-forecast' || p === '/api/jobs' || finish || entry) {
+    if (!clock.isSupervisor(me)) return send(res, 403, { error: 'Only supervisors can see this page.' });
     if (get && p === '/api/crew') return send(res, 200, Object.assign(await clock.getCrew(url.searchParams.get('day')), { work_types: clock.WORK_TYPES, teams: clock.TEAMS, my_team: me.team }));
     if (get && p === '/api/hours') return send(res, 200, await clock.hoursByJob(url.searchParams.get('from'), url.searchParams.get('to')));
     if (get && p === '/api/reo-forecast') return send(res, 200, await reoForecast(url.searchParams.get('week')));
+    if (get && p === '/api/jobs') return send(res, 200, Object.assign(await jobs.getJobs(), { can_edit: me.role === 'manager' }));
+    if (post && p === '/api/jobs') {
+      if (me.role !== 'manager') return send(res, 403, { error: 'Only a manager can set a budget.' });
+      return send(res, 200, Object.assign(await jobs.saveJob(me, await readJson(req)), { can_edit: true }));
+    }
     if (post && entry) return send(res, 200, await clock.changeEntry(me, entry[1], await readJson(req)));
     if (post && finish) return send(res, 200, await clock.setFinish(me, finish[1], await readJson(req)));
   }

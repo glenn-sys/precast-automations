@@ -32,10 +32,10 @@ const CREW = ['Yara', 'Yara', 'Yara', 'Yara', 'Sam', 'Sam', 'Sam', 'Pia', 'Pia',
   const signIn = async function (n, pin) { return (await call('', '/api/sign-in', { person_id: idOf(n), pin: pin })).cookie; };
 
   // signing in
-  check('names list has no PINs or roles', names.length === 24 && Object.keys(names[0]).sort().join() === 'id,name,team', names[0]);
+  check('names list has no PINs or roles', names.length === 25 && Object.keys(names[0]).sort().join() === 'id,name,team', names[0]);
   const staff = db.prepare('SELECT name, team, role FROM people').all();
   check('names come from the Reo Planner first, topped up with made-up ones', CREW.slice(0, 22).every(function (n) { return staff.some(function (p) { return p.name.toLowerCase() === n.trim().toLowerCase(); }); }) && staff.filter(function (p) { return p.name.toLowerCase() === 'pia'; }).length === 1 && !staff.some(function (p) { return p.name === '2'; }), staff);
-  check('four people in each of the six teams, one a supervisor', clock.TEAMS.every(function (t) { const m = staff.filter(function (p) { return p.team === t.id; }); return m.length === 4 && m.filter(function (p) { return p.role === 'supervisor'; }).length === 1; }));
+  check('four people in each of the six teams, one a supervisor', staff.filter(function (p) { return p.role === 'manager'; }).length === 1 && clock.TEAMS.every(function (t) { const m = staff.filter(function (p) { return p.team === t.id; }); return m.length === 4 && m.filter(function (p) { return p.role === 'supervisor'; }).length === 1; }));
   check('PINs are not stored readable', !db.prepare('SELECT pin_hash FROM people').all().some(function (p) { return /^(1111|2222)$/.test(p.pin_hash); }));
   check('wrong PIN refused', (await call('', '/api/sign-in', { person_id: idOf('Ben'), pin: '9999' })).code === 401);
   for (let i = 0; i < 4; i++) await call('', '/api/sign-in', { person_id: idOf('Ben'), pin: '9999' });
@@ -57,7 +57,7 @@ const CREW = ['Yara', 'Yara', 'Yara', 'Yara', 'Sam', 'Sam', 'Sam', 'Pia', 'Pia',
   w = (await call(aroha, '/api/work?type=FIX&q=aa1')).d;
   check('same panel number on two jobs shows both, soonest first', w.panels.length === 2 && w.panels[0].job === '9001' && w.panels[1].job === '9002', w.panels);
   w = (await call(aroha, '/api/work?type=FIX&q=9001')).d;
-  check('job number gives the whole job and its panels', w.jobs[0] === '9001' && w.panels.length === 2, w);
+  check('job number gives the whole job and its panels', w.jobs[0].job === '9001' && w.panels.length === 2, w);
 
   // clocking in
   const task = { kind: 'panel', work_type: 'FIX', ref: 'AA2', job: '9001', cast: '2026-12-19' };
@@ -99,7 +99,7 @@ const CREW = ['Yara', 'Yara', 'Yara', 'Yara', 'Sam', 'Sam', 'Sam', 'Pia', 'Pia',
   // the supervisor's view
   check('workers cannot see the team page', (await call(aroha, '/api/crew')).code === 403 && (await call(aroha, '/api/hours')).code === 403);
   let c = (await call(sam, '/api/crew')).d;
-  check('two people on, the rest not in, each with a team', c.on.length === 2 && c.not_in.length === 22 && c.on[0].team && c.not_in[0].team, c.not_in);
+  check('two people on, the rest not in, each with a team', c.on.length === 2 && c.not_in.length === 23 && c.on[0].team && c.not_in[0].team, c.not_in);
   check('no location shows as none, and still clocks in', c.on[1].name === 'Caleb' && c.on[1].in_place === null);
   check('supervisor can see a photo', (await call(sam, '/api/photo/' + c.on[0].in_photo)).code === 200);
   check('a worker cannot see someone else\'s', (await call(caleb, '/api/photo/' + c.on[0].in_photo)).code === 404);

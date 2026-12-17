@@ -61,6 +61,17 @@ async function getBoard() {
   board = { at: Date.now(), items: items };
   return items;
 }
+// Every job staff can clock on to: the Production Board's, plus any a manager has set up.
+async function getJobList() {
+  const seen = {};
+  (await getBoard()).forEach(function (x) { if (!seen[x.job.toUpperCase()]) seen[x.job.toUpperCase()] = { job: x.job, name: '' }; });
+  (await query('SELECT job_number, name FROM job_scopes')).forEach(function (s) {
+    const k = s.job_number.toUpperCase();
+    if (!seen[k]) seen[k] = { job: s.job_number, name: '' };
+    seen[k].name = s.name || '';
+  });
+  return Object.keys(seen).map(function (k) { return seen[k]; });
+}
 function forgetBoard() { board = null; }
 
 const same = function (a, b) { return String(a || '').trim().toUpperCase() === String(b || '').trim().toUpperCase(); };
@@ -100,8 +111,7 @@ async function findWork(personId, workType, typed) {
     };
     const gap = function (x) { return Math.abs(Date.parse(x.cast) - Date.parse(today)); };
     const hits = near.filter(function (x) { return score(x) < 9; }).sort(function (a, b) { return score(a) - score(b) || gap(a) - gap(b); });
-    const jobs = [];
-    items.forEach(function (x) { if (x.job.toUpperCase().indexOf(q) === 0 && jobs.indexOf(x.job) < 0) jobs.push(x.job); });
+    const jobs = (await getJobList()).filter(function (j) { return j.job.toUpperCase().indexOf(q) === 0 || j.name.toUpperCase().indexOf(q) >= 0; });
     return { panels: hits.slice(0, 30).map(function (x) { return panelOut(x); }), jobs: jobs.slice(0, 4), more: Math.max(0, hits.length - 30) };
   }
   const list = await plannedToday(workType, items, today);
@@ -130,8 +140,8 @@ async function checkTask(task) {
     return { work_type: t.work_type, job: hit.job, ref: hit.ref, cast: hit.cast, item: hit.id, note: note };
   }
   if (t.kind === 'job') {
-    const hit = (await getBoard()).filter(function (x) { return same(x.job, t.job); })[0];
-    if (!hit) throw new Refused("That job number isn't on the Production Board.");
+    const hit = (await getJobList()).filter(function (x) { return same(x.job, t.job); })[0];
+    if (!hit) throw new Refused("That job number isn't set up.");
     return { work_type: t.work_type, job: hit.job, ref: null, cast: null, item: null, note: note };
   }
   if (t.kind === 'other') {
@@ -395,10 +405,12 @@ async function hoursByJob(from, to) {
   };
 }
 
+const isSupervisor = function (p) { return p.role === 'supervisor' || p.role === 'manager'; }; // a manager can do all a supervisor can
+
 // Supervisors see any photo, everyone else only their own.
 async function getPhoto(person, id) {
   const r = (await query('SELECT person_id, data FROM clock_photos WHERE id = @id', { id: Number(id) || 0 }))[0];
-  return r && (person.role === 'supervisor' || r.person_id === person.id) ? r.data : null;
+  return r && (isSupervisor(person) || r.person_id === person.id) ? r.data : null;
 }
 
-module.exports = { now, getBoard, shiftsWhere, changeEntry, WORK_TYPES, TEAMS, Refused, clockNow, forgetBoard, getNames, getMe, findWork, clockIn, switchTask, clockOut, myWeek, getCrew, setFinish, hoursByJob, getPhoto };
+module.exports = { now, log, isSupervisor, getJobList, getBoard, shiftsWhere, changeEntry, WORK_TYPES, TEAMS, Refused, clockNow, forgetBoard, getNames, getMe, findWork, clockIn, switchTask, clockOut, myWeek, getCrew, setFinish, hoursByJob, getPhoto };

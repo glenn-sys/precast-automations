@@ -81,8 +81,8 @@ h2{font-size:17px;font-weight:500}
 .done-tick{font-size:19px;font-weight:500;color:var(--go)}
 /* supervisors */
 .wide{max-width:1120px;margin:0 auto;padding:24px 20px 60px;display:flex;flex-direction:column;gap:28px}
-.tabs{display:flex;gap:4px;border-bottom:1px solid #C9CDD2;margin-bottom:-4px}
-.tabs button{padding:12px 16px;min-height:48px;color:var(--mute);border-bottom:3px solid transparent;margin-bottom:-1px}
+.tabs{overflow-x:auto;display:flex;gap:4px;border-bottom:1px solid #C9CDD2;margin-bottom:-4px}
+.tabs button{white-space:nowrap;padding:12px 16px;min-height:48px;color:var(--mute);border-bottom:3px solid transparent;margin-bottom:-1px}
 .tabs button[aria-selected=true]{color:var(--ink);font-weight:500;border-color:var(--navy)}
 .row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .row h1{margin-right:auto}
@@ -108,6 +108,11 @@ h2{font-size:17px;font-weight:500}
 .fc strong{font-weight:500}.fc span{display:block;font-size:14px;color:var(--mute)}.fc .why{color:var(--go)}.fc .missing{color:var(--warn)}
 .fc .diff{text-align:right;font-variant-numeric:tabular-nums}.fc .use{font-variant-numeric:tabular-nums}
 .meter{height:10px;border-radius:5px;background:#E3E6EA;margin-top:6px;overflow:hidden}.meter i{display:block;height:100%;background:var(--navy)}.meter.is-over i{background:var(--stop)}
+details.jb>summary{list-style:none;cursor:pointer}details.jb>summary::-webkit-details-marker{display:none}
+.jb .in{padding:4px 18px 20px;display:flex;flex-direction:column;gap:16px;align-items:flex-start}.jb .in table{max-width:620px}.jb .in th,.jb .in td{padding:8px 12px 8px 0}
+.jb .scope{white-space:pre-wrap;max-width:70ch;overflow-wrap:anywhere}
+.setjob{width:100%;max-width:720px;display:flex;flex-direction:column;gap:14px}.setjob label{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--mute)}.setjob textarea{min-height:130px;font:inherit;color:var(--ink);resize:vertical}
+.hoursin{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:12px}
 table{width:100%;border-collapse:collapse}
 th,td{text-align:left;padding:11px 18px;border-top:1px solid var(--line);font-weight:400}
 th{font-size:14px;color:var(--mute)}

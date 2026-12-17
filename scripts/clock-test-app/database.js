@@ -17,7 +17,7 @@ const nz = require(path.join(clockDir, 'nz-time.js'));
 const SERVER = 'precast-demo-sql-glenn.database.windows.net';
 const DATABASE = 'reo-demo-test';
 const APP = 'precast-clock-test';
-const OWN = ['people', 'shifts', 'time_entries', 'clock_photos'];
+const OWN = ['people', 'shifts', 'time_entries', 'clock_photos', 'job_scopes', 'job_budget_hours'];
 
 (async function () {
   const token = execSync('az account get-access-token --resource https://database.windows.net/ --query accessToken -o tsv').toString().trim();

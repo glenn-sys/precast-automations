@@ -34,7 +34,7 @@ function names(list) {
   show('<div class="screen"><h1>Who are you?</h1>' + (list.length > 10 ? '<input class="field" id="find" placeholder="Find your name" aria-label="Find your name" autocomplete="off">' : '') + '<ul class="names" id="names"></ul></div>');
   const draw = function (q) {
     const hits = list.filter(function (p) { return p.name.toLowerCase().indexOf(q) >= 0; });
-    $('names').innerHTML = TEAMS.concat([{ id: null, name: 'No team' }]).map(function (t) {
+    $('names').innerHTML = TEAMS.concat([{ id: null, name: 'Office' }]).map(function (t) {
       const mine = hits.filter(function (p) { return (teamName(p.team) ? p.team : null) === t.id; });
       return mine.length ? '<li><h2>' + esc(t.name) + '</h2></li>' + mine.map(function (p) { return '<li><button data-id="' + p.id + '">' + esc(p.name) + '</button></li>'; }).join('') : '';
     }).join('') || '<li class="mute">No one by that name. Ask your supervisor to add you.</li>';
@@ -73,7 +73,7 @@ function home(state, done) {
   me = state;
   setNow(me.now);
   setTypes(me.work_types || Object.keys(TYPE_NAMES).map(function (k) { return { id: k, name: TYPE_NAMES[k] }; }));
-  header((me.person.role === 'supervisor' ? '<a href="/crew">Team</a>' : '') + '<button id="week">My hours</button>');
+  header((me.person.role !== 'worker' ? '<a href="/crew">Team</a>' : '') + '<button id="week">My hours</button>');
   const first = me.person.name.split(' ')[0];
   const late = me.unfinished.map(function (s) {
     return '<p class="note">You didn\'t clock out on ' + esc(dayName(s.started)) + '. Tell your supervisor when you finished so those hours count.</p>';
@@ -140,9 +140,9 @@ function pick(title, type, then) {
     try { r = await api('/api/work?type=' + encodeURIComponent(type) + '&q=' + encodeURIComponent(q)); } catch (e) { return oops(e); }
     if (mine !== turn || !$('picks')) return; // a newer search has taken over
     $('msg').hidden = true;
-    found = r.jobs.map(function (j) { return { kind: 'job', job: j }; }).concat(r.panels);
+    found = r.jobs.map(function (j) { return { kind: 'job', job: j.job, name: j.name }; }).concat(r.panels);
     $('picks').innerHTML = found.map(function (p, i) {
-      return '<li><button data-i="' + i + '">' + (p.kind === 'job' ? '<div><strong>Job ' + esc(p.job) + '</strong><span>The whole job, no one panel</span></div>'
+      return '<li><button data-i="' + i + '">' + (p.kind === 'job' ? '<div><strong>Job ' + esc(p.job) + '</strong><span>' + (p.name ? esc(p.name) + ' · ' : '') + 'The whole job, no one panel</span></div>'
         : '<div><strong>' + esc(p.ref) + '</strong><span>Job ' + esc(p.job) + '</span>' + (p.why ? '<span class="why">' + esc(p.why) + '</span>' : '') + '</div><div class="r"><span>Cast day</span><span>' + esc(castDay(p.cast)) + '</span></div>') + '</button></li>';
     }).join('') + (r.more ? '<li class="mute" style="padding:12px 4px">' + r.more + ' more. Type a bit more to narrow it down.</li>' : '') ||
       (q ? '<li class="mute" style="padding:12px 4px">Nothing matches "' + esc(q) + '".</li>' : '');

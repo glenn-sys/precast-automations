@@ -17,8 +17,14 @@ async function reoNames() {
     .filter(function (n) { const k = n.toUpperCase(); if (!/^[^\d]{2,}$/.test(n) || seen[k]) return false; seen[k] = 1; return true; });
 }
 
+// Stands in for Paul: the only one who can set job budgets. PIN 3333.
+async function addManager() {
+  if (!IS_TEST_DB || (await query("SELECT 1 AS x FROM people WHERE role = 'manager'")).length) return;
+  await query("INSERT INTO people (name, role, pin_hash, active, created_at) VALUES ('Manager Demo', 'manager', @h, 1, @at)", { h: hashPin('3333'), at: new Date() });
+}
+
 async function addDemoStaff() {
-  if (!IS_TEST_DB || (await query('SELECT COUNT(*) AS n FROM people'))[0].n > 0) return 0;
+  if (!IS_TEST_DB || (await query('SELECT COUNT(*) AS n FROM people'))[0].n > 0) { await addManager(); return 0; }
   const names = (await reoNames()).concat(SPARE).slice(0, TEAMS.length * PER_TEAM);
   for (let i = 0; i < names.length; i++) {
     const team = TEAMS[i % TEAMS.length];
@@ -27,6 +33,7 @@ async function addDemoStaff() {
     await query('INSERT INTO people (name, role, team, work_type, pin_hash, active, created_at) VALUES (@n, @r, @t, @w, @h, 1, @at)',
       { n: names[i], r: role, t: team.id, w: team.work[turn % team.work.length], h: hashPin(role === 'supervisor' ? '2222' : '1111'), at: new Date() });
   }
+  await addManager();
   return names.length;
 }
 module.exports = { addDemoStaff };

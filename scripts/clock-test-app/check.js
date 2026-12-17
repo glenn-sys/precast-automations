@@ -11,7 +11,7 @@ const call = async function (cookie, path, body) {
 };
 (async function () {
   const names = (await call('', '/api/names')).d;
-  say('24 staff, test database', names.names.length === 24 && names.test === true, names.names.length);
+  say('25 staff, test database', names.names.length === 25 && names.test === true, names.names.length);
   const id = names.names.filter(function (p) { return p.name === 'Aroha Demo'; })[0].id;
   const inn = await call('', '/api/sign-in', { person_id: id, pin: '1111' });
   say('sign in, secure cookie', inn.code === 200 && /Secure/.test(inn.set) && /HttpOnly/.test(inn.set), inn);
@@ -46,6 +46,9 @@ const call = async function (cookie, path, body) {
   say('supervisor marks a variation', (await call(boss, '/api/entries/' + mine, { hours_kind: 'variation', variation_note: 'Test' })).code === 200);
   const h2 = await call(boss, '/api/hours');
   say('it is itemised', h2.d.variation_ms > 0 && h2.d.rows.some(function (x) { return x.variation === 'Test'; }), h2);
+  const jb = await call(boss, '/api/jobs');
+  say('job budgets, from the Production Board', jb.code === 200 && jb.d.jobs.length > 0 && jb.d.jobs.some(function (j) { return j.budget > 0; }) && jb.d.can_edit === false, jb);
+  say('supervisor can\'t set a budget', (await call(boss, '/api/jobs', { job: 'X', hours: { FIX: 1 } })).code === 403);
   const live = await fetch('https://precast-reo-demo-gsa9ewerhsb5caen.newzealandnorth-01.azurewebsites.net/board');
   say('live Reo Planner still up', live.status === 200, live.status);
   console.log(bad ? bad + ' FAILED' : 'ALL GOOD');

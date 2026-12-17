@@ -9,7 +9,7 @@ Photo, GPS, works on a phone, clock in and out, job numbers to log hours against
 1. **Clock in and out, against a task: built and tested here, 17 Dec.**
    - **Linked to the Reo board's forecast, 17 Dec** (`clock/reo-forecast.js`, "Reo forecast" tab for supervisors). See below.
 2. **Normal or variation hours, breaks, and fixing a wrong task: built 17 Dec.**
-3. Job scope and budgets.
+3. **Job scope and budgets, entered by hand: built 17 Dec.**
 4. Supervisors assign jobs and tasks, with the budget showing.
 5. Labour Tracker. 6. iPayroll (`payroll_id` is ready on each person).
 
@@ -47,9 +47,17 @@ Photo, GPS, works on a phone, clock in and out, job numbers to log hours against
 - **Parked for later (Glenn):** clocked hours filling in Actual on the Reo board; public holidays, annual leave and other leave.
 - Glenn wants suggestions kept to pieces that make a real difference to the build, not small features.
 
+## Job budgets
+- A job has a name, what's in scope, and budget hours for each type of work (`job_scopes`, `job_budget_hours`, `clock/jobs.js`). Until someone sets them, it shows the Production Board's hours added up, which only go back to 4 Aug 2026.
+- Only a **manager** sets them (a new role, for Paul). Supervisors can look. Workers can't.
+- Adding a job that isn't on the Production Board makes it one staff can clock on to.
+- Normal hours come off the budget. Variations are listed under the job and stay out of it.
+- The page adds up every shift each time it opens. Fine for now; keep a running total once there's a year or so of shifts.
+- **On record for later (Glenn, 17 Dec): Paul uploads any job scope document, and it fills in the job page and the budget by itself.** Not now: Glenn doesn't want any AI in the app yet. It should fill in these same fields, and Paul should approve before staff can clock on.
+
 ## Testing
-- `npm install` isn't needed: `node test/clock/clock-test.js` (77 checks), `node test/clock/reo-forecast-test.js` (21 checks) and `node test/clock/preview.js` (try it at localhost:8099). Needs Node 22.5 or newer.
-- Test staff are added only to a database whose name ends in `-test`: 24 people, 4 a team. Names come from the Reo Planner's staff list in that database, dealt out across the teams, topped up with made-up "Demo" names if it's short. **Never write real names in this repo.** PIN 1111, or 2222 for the one supervisor in each team.
+- `npm install` isn't needed: `node test/clock/clock-test.js` (77 checks), `node test/clock/reo-forecast-test.js` (21 checks), `node test/clock/jobs-test.js` (18 checks) and `node test/clock/preview.js` (try it at localhost:8099). Needs Node 22.5 or newer.
+- Test staff are added only to a database whose name ends in `-test`: 24 people, 4 a team. Names come from the Reo Planner's staff list in that database, dealt out across the teams, topped up with made-up "Demo" names if it's short. **Never write real names in this repo.** PIN 1111, 2222 for the one supervisor in each team, 3333 for Manager Demo (stands in for Paul).
 - The stand-in isn't Azure SQL. The app itself was checked on `reo-demo-test` on 17 Dec (`scripts/clock-test-app/check.js`, 13 checks). **Still to check: a real iPhone and Android camera.**
 
 ## The test app on Azure
