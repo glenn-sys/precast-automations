@@ -41,6 +41,11 @@ const call = async function (cookie, path, body) {
   say('clock out', r.code === 200 && r.d.shift === null && r.d.today.length >= 1, r);
   const h = await call(boss, '/api/hours');
   say('hours by job', h.code === 200 && h.d.rows.length > 0, h);
+  const mine = r.d.today[r.d.today.length - 1].tasks[0].id;
+  say('worker can\'t mark a variation', (await call(me, '/api/entries/' + mine, { hours_kind: 'variation', variation_note: 'x' })).code === 403);
+  say('supervisor marks a variation', (await call(boss, '/api/entries/' + mine, { hours_kind: 'variation', variation_note: 'Test' })).code === 200);
+  const h2 = await call(boss, '/api/hours');
+  say('it is itemised', h2.d.variation_ms > 0 && h2.d.rows.some(function (x) { return x.variation === 'Test'; }), h2);
   const live = await fetch('https://precast-reo-demo-gsa9ewerhsb5caen.newzealandnorth-01.azurewebsites.net/board');
   say('live Reo Planner still up', live.status === 200, live.status);
   console.log(bad ? bad + ' FAILED' : 'ALL GOOD');

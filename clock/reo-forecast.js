@@ -70,22 +70,24 @@ async function reoForecast(week) {
     if (day >= start && day <= end) r.this_week = true;
   });
 
-  const clocked = await query('SELECT e.person_id, p.name, e.work_type, e.job_number, e.ref, e.cast_date, e.started_at, e.ended_at, s.status, s.started_at AS shift_at FROM time_entries e' +
-    " JOIN shifts s ON s.id = e.shift_id JOIN people p ON p.id = e.person_id WHERE e.work_type IN ('FIX', 'C&B') AND e.started_at >= @a AND e.started_at < @b ORDER BY e.started_at",
-  { a: nz.at(nz.addDays(start, -BEFORE - AFTER - 28)), b: nz.at(nz.addDays(end, BEFORE + AFTER)) });
-  const loose = {}; // reo hours this week that aren't on a panel
-  clocked.forEach(function (e) {
-    const day = nz.day(new Date(e.shift_at));
-    const inWeek = day >= start && day <= end;
-    if (clock.waitingForFinish(e)) return; // not counted anywhere until a supervisor sets the finish
-    const ms = new Date(e.ended_at || now) - new Date(e.started_at);
-    if (!e.ref) { if (inWeek) loose.ms = (loose.ms || 0) + ms; return; }
-    const cast = iso(e.cast_date);
-    const r = row(e.work_type, clockedPanel(by, e.ref, e.job_number, cast) || { ref: e.ref, job: e.job_number, casts: [cast] });
-    r.ms += ms;
-    if (inWeek) r.ms_week += ms;
-    if (day > r.last_day) r.last_day = day;
-    if (!e.ended_at && r.on_now.indexOf(e.name) < 0) r.on_now.push(e.name);
+  const names = {};
+  (await query('SELECT id, name FROM people')).forEach(function (p) { names[p.id] = p.name; });
+  const shifts = await clock.shiftsWhere('s.started_at >= @a AND s.started_at < @b', { a: nz.at(nz.addDays(start, -BEFORE - AFTER - 28)), b: nz.at(nz.addDays(end, BEFORE + AFTER)) });
+  const loose = { ms: 0, variation: 0 }; // reo hours this week that aren't on a panel, and reo hours on variations
+  shifts.forEach(function (s) {
+    if (s.status === 'needs_finish') return; // not counted anywhere until a supervisor sets the finish
+    const inWeek = s.day >= start && s.day <= end;
+    s.tasks.forEach(function (t) {
+      if (t.work_type !== 'FIX' && t.work_type !== 'C&B') return;
+      const ms = new Date(t.ended || now) - new Date(t.started) - t.off * 60000;
+      if (t.variation) { if (inWeek) loose.variation += ms; return; } // extra to the budget, so never counted against the forecast
+      if (!t.ref) { if (inWeek) loose.ms += ms; return; }
+      const r = row(t.work_type, clockedPanel(by, t.ref, t.job, t.cast) || { ref: t.ref, job: t.job, casts: [t.cast] });
+      r.ms += ms;
+      if (inWeek) r.ms_week += ms;
+      if (s.day > r.last_day) r.last_day = s.day;
+      if (!t.ended && r.on_now.indexOf(names[s.person_id]) < 0) r.on_now.push(names[s.person_id]);
+    });
   });
 
   const out = function (r) {
@@ -101,7 +103,7 @@ async function reoForecast(week) {
     now: clock.clockNow.now(), from: start, to: end, panels: panels,
     forecast: sum(panels, 'forecast'), clocked: sum(panels, 'clocked'), over: panels.filter(function (p) { return p.left < -0.1; }).length,
     unplanned: all.filter(function (r) { return !r.planned.length && r.ms_week > 0; }).map(out), // clocked this week, never planned on the Reo board
-    other_hours: r2((loose.ms || 0) / 3600000)
+    other_hours: r2(loose.ms / 3600000), variation_hours: r2(loose.variation / 3600000)
   };
 }
 module.exports = { reoForecast };

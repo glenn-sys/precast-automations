@@ -8,7 +8,7 @@ Photo, GPS, works on a phone, clock in and out, job numbers to log hours against
 ## Build order
 1. **Clock in and out, against a task: built and tested here, 17 Dec.**
    - **Linked to the Reo board's forecast, 17 Dec** (`clock/reo-forecast.js`, "Reo forecast" tab for supervisors). See below.
-2. Job hours: normal or variation (`hours_kind` is already in the table; nothing sets it yet), and a supervisor changing a wrong task afterwards.
+2. **Normal or variation hours, breaks, and fixing a wrong task: built 17 Dec.**
 3. Job scope and budgets.
 4. Supervisors assign jobs and tasks, with the budget showing.
 5. Labour Tracker. 6. iPayroll (`payroll_id` is ready on each person).
@@ -40,8 +40,15 @@ Photo, GPS, works on a phone, clock in and out, job numbers to log hours against
 - Clocked rework counts in a panel's hours, because the clock can't tell rework apart yet.
 - **To decide with Paul: the Board's Actual.** On 14 Dec he said Actual = BioTime labour hours. On 15 Dec he said it's when the job really finished, off the floor whiteboard, not BioTime. Don't feed clocked hours into Actual until he picks.
 
+## Breaks and variations (Glenn, 17 Dec)
+- **Smoko and lunch: half an hour off in all.** Taken when the shift ends, once a day, shared over the tasks by how long each took. Our assumption: only from a shift of 4 hours or more, and not if they clocked out for lunch themselves. `BREAK_MINUTES` and `BREAK_AFTER_HOURS` in `clock.js`.
+- **The supervisor decides what's a variation**, not the worker, and says what it is. It's itemised on its own line in Hours by job, and doesn't count against the Reo forecast.
+- A supervisor can move a task's hours to the right panel or job. The times don't change. Both are in `audit_log`.
+- **Parked for later (Glenn):** clocked hours filling in Actual on the Reo board; public holidays, annual leave and other leave.
+- Glenn wants suggestions kept to pieces that make a real difference to the build, not small features.
+
 ## Testing
-- `npm install` isn't needed: `node test/clock/clock-test.js` (64 checks), `node test/clock/reo-forecast-test.js` (20 checks) and `node test/clock/preview.js` (try it at localhost:8099). Needs Node 22.5 or newer.
+- `npm install` isn't needed: `node test/clock/clock-test.js` (77 checks), `node test/clock/reo-forecast-test.js` (21 checks) and `node test/clock/preview.js` (try it at localhost:8099). Needs Node 22.5 or newer.
 - Test staff are added only to a database whose name ends in `-test`: 24 people, 4 a team. Names come from the Reo Planner's staff list in that database, dealt out across the teams, topped up with made-up "Demo" names if it's short. **Never write real names in this repo.** PIN 1111, or 2222 for the one supervisor in each team.
 - The stand-in isn't Azure SQL. The app itself was checked on `reo-demo-test` on 17 Dec (`scripts/clock-test-app/check.js`, 13 checks). **Still to check: a real iPhone and Android camera.**
 
@@ -56,7 +63,6 @@ Photo, GPS, works on a phone, clock in and out, job numbers to log hours against
 - Test data (`database.js fill`, 17 Dec): 16 staff names read from the live Reo board, topped up to 24 with "Demo" names, and 24 made-up plan lines (`source = 'clock-test'`). The test copy of the Production Board is from 15 Dec and doesn't refresh.
 
 ## Not decided or not built
-- Breaks: smoko and lunch aren't taken off, so they count against whatever task is running. Ask Paul.
 - Clocking with no signal: refused with a message, nothing saved.
 - A page to add staff and set PINs.
 - Photos sit in the database for now (about 30 KB each). Move to file storage before real use: the live database is 2 GB.

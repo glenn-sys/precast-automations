@@ -115,14 +115,32 @@ const CREW = ['Yara', 'Yara', 'Yara', 'Yara', 'Sam', 'Sam', 'Sam', 'Pia', 'Pia',
   check('clocking out twice is refused', (await call(aroha, '/api/clock-out', { photo: PHOTO })).code === 409);
   let h = (await call(sam, '/api/hours?from=2026-12-14')).d;
   const row = function (job, ref, w) { return h.rows.filter(function (r) { return r.job === job && r.ref === ref && r.work_type === w; })[0]; };
-  check('hours land on the right job and panel', row('9001', 'AA2', 'FIX').ms === 197 * MIN && row('9001', 'AA1', 'FIX').ms === 105 * MIN && row('9002', '', 'FIX').ms === 230 * MIN, h.rows);
+  check('hours land on the right job and panel', row('9001', 'AA2', 'FIX').ms === 187 * MIN && row('9001', 'AA1', 'FIX').ms === 99 * MIN && row('9002', '', 'FIX').ms === 218 * MIN, h.rows);
   check('same panel, different work, kept apart', row('9001', 'AA1', 'CHIP').ms === 230 * MIN);
+
+  check('half an hour comes off for breaks, shared over the tasks', s.break_minutes === 30 && s.tasks.map(function (x) { return x.off; }).join() === '10,6,2,12', s.tasks.map(function (x) { return x.off; }));
+
+  // variations and wrong tasks
+  const wall = s.tasks[0].id; const yard = s.tasks[2].id;
+  check('a worker can\'t mark a variation', (await call(aroha, '/api/entries/' + wall, { hours_kind: 'variation', variation_note: 'x' })).code === 403);
+  check('a variation must say what it is', (await call(sam, '/api/entries/' + wall, { hours_kind: 'variation', variation_note: ' ' })).code === 400);
+  check('a variation must be on a job', (await call(sam, '/api/entries/' + yard, { hours_kind: 'variation', variation_note: 'x' })).code === 400);
+  check('supervisor marks one', (await call(sam, '/api/entries/' + wall, { hours_kind: 'variation', variation_note: 'Extra cast-ins' })).code === 200);
+  h = (await call(sam, '/api/hours?from=2026-12-14')).d;
+  const vr = h.rows.filter(function (r) { return r.variation; });
+  check('it\'s itemised on its own line, total unchanged', vr.length === 1 && vr[0].variation === 'Extra cast-ins' && vr[0].ms === 187 * MIN && h.variation_ms === 187 * MIN, h);
+  await call(sam, '/api/entries/' + wall, { hours_kind: 'normal' });
+  check('and can go back to normal', (await call(sam, '/api/hours?from=2026-12-14')).d.variation_ms === 0);
+  check('a wrong task is moved to the right one', (await call(sam, '/api/entries/' + yard, { task: { kind: 'panel', work_type: 'FIX', ref: 'AA1', job: '9002', cast: '2026-12-21' } })).code === 200);
+  h = (await call(sam, '/api/hours?from=2026-12-14')).d;
+  check('its hours follow, its times don\'t change', h.rows.some(function (r) { return r.job === '9002' && r.ref === 'AA1' && r.ms === 36 * MIN; }) && h.total_ms === (540 + 230) * MIN, h);
+  await call(sam, '/api/entries/' + yard, { task: { kind: 'other', work_type: 'OTHER', note: 'Cleaning the yard' } });
 
   // the board moves: hours stay with the panel they were done on
   db.exec("UPDATE production_items SET ref = 'ZZ9', job_number = '7777' WHERE ref = 'AA2'");
   clock.forgetBoard();
   h = (await call(sam, '/api/hours?from=2026-12-14')).d;
-  check('a change on the Production Board doesn\'t move past hours', row('9001', 'AA2', 'FIX').ms === 197 * MIN);
+  check('a change on the Production Board doesn\'t move past hours', row('9001', 'AA2', 'FIX').ms === 187 * MIN);
 
   // forgetting to clock out
   set('2026-12-18', '06:30');
@@ -138,15 +156,25 @@ const CREW = ['Yara', 'Yara', 'Yara', 'Yara', 'Sam', 'Sam', 'Sam', 'Pia', 'Pia',
   check('a worker can\'t set it', (await call(caleb, '/api/shifts/' + id + '/finish', { time: '16:00', reason: 'x' })).code === 403);
   check('supervisor sets it', (await call(sam, '/api/shifts/' + id + '/finish', { time: '16:00', reason: 'Phone flat' })).code === 200);
   h = (await call(sam, '/api/hours?from=2026-12-14')).d;
-  check('now it counts', h.waiting === 0 && row('9001', 'AA1', 'CHIP').ms === 260 * MIN, h.rows);
+  check('now it counts', h.waiting === 0 && row('9001', 'AA1', 'CHIP').ms === 230 * MIN, h.rows);
   const wk = (await call(caleb, '/api/my-week')).d;
   check('the person sees who set it and why', wk.shifts[0].fixed_by === 'Sam' && wk.shifts[0].fixed_reason === 'Phone flat');
-  check('every change is logged', db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE table_name IN ('shifts','time_entries')").get().n === 11, db.prepare('SELECT who, after_json FROM audit_log').all());
+  check('every change is logged', db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE table_name IN ('shifts','time_entries')").get().n === 15, db.prepare('SELECT who, after_json FROM audit_log').all());
 
   // night shift, daylight saving
   const ben = await (async function () { db.prepare("UPDATE people SET role = 'worker' WHERE id = ?").run(idOf('Dani')); return signIn('Dani', '1111'); })();
   set('2026-12-18', '20:00'); await call(ben, '/api/clock-in', { task: { kind: 'other', work_type: 'PRO', note: 'Night pour' }, photo: PHOTO });
   set('2026-12-19', '04:00'); const n = (await call(ben, '/api/clock-out', { photo: PHOTO })).d;
+  // breaks
+  const pia = await signIn('Pia', (db.prepare("SELECT role FROM people WHERE name LIKE 'Pia'").get().role === 'supervisor') ? '2222' : '1111');
+  const shift = async function (day, a, b) { set(day, a); await call(pia, '/api/clock-in', { task: { kind: 'other', work_type: 'PRO', note: 'x' }, photo: PHOTO }); set(day, b); return (await call(pia, '/api/clock-out', { photo: PHOTO })).d.today; };
+  check('a short shift keeps its time', (await shift('2026-12-21', '06:00', '09:59'))[0].break_minutes === 0);
+  check('4 hours or more loses half an hour', (await shift('2026-12-22', '06:00', '10:00'))[0].break_minutes === 30);
+  await shift('2026-12-23', '06:00', '11:00');
+  check('clocking out for lunch isn\'t charged twice', (await shift('2026-12-23', '11:30', '16:00')).every(function (x) { return x.break_minutes === 0; }));
+  await shift('2026-12-24', '06:00', '11:00');
+  check('only one break a day', (await shift('2026-12-24', '11:05', '16:00')).reduce(function (n, x) { return n + x.break_minutes; }, 0) === 30);
+  set('2026-12-19', '04:00');
   check('a night shift past midnight is 8 hours on the day it started', (await call(sam, '/api/crew?day=2026-12-18')).d.done.some(function (x) { return new Date(x.ended) - new Date(x.started) === 480 * MIN; }), n.today);
   check('clocks going forward (27 Sep 2026): 6 hours on the wall is 5 worked', nz.at('2026-09-27', '06:00') - nz.at('2026-09-27', '00:00') === 300 * MIN);
   check('clocks going back (5 Apr 2026): 6 is 7', nz.at('2026-04-05', '06:00') - nz.at('2026-04-05', '00:00') === 420 * MIN);

@@ -23,6 +23,8 @@ const TEAMS = [
   { id: 'CHIP', name: 'Chippy', work: ['CHIP'] },
   { id: 'FIN', name: 'Finishing', work: ['FIN'] }
 ];
+const BREAK_MINUTES = 30; // smoko and lunch come off, half an hour in all (Glenn, 17 Dec)...
+const BREAK_AFTER_HOURS = 4; // ...once a day, from a shift of 4 hours or more
 const FORGOT_HOURS = 16; // still clocked in after this long = forgot to clock out
 
 const clockNow = { now: function () { return new Date(); } }; // the tests move this
@@ -159,7 +161,28 @@ function addEntry(q, shiftId, personId, t, at) {
 async function openShift(personId) { return (await query("SELECT * FROM shifts WHERE person_id = @p AND status = 'open'", { p: personId }))[0] || null; }
 const forgot = function (s) { return now() - new Date(s.started_at) > FORGOT_HOURS * 3600000; };
 
-const waitingForFinish = function (x) { return x.status === 'needs_finish' || (x.status === 'open' && forgot({ started_at: x.shift_at })); };
+// The break that comes off a shift ending now: none from a short one, and only one a day.
+async function breakFor(s, end) {
+  const started = new Date(s.started_at);
+  if (end - started < BREAK_AFTER_HOURS * 3600000) return 0;
+  const day = nz.day(started);
+  const others = await query("SELECT started_at, ended_at, break_minutes FROM shifts WHERE person_id = @p AND id <> @id AND status = 'done' AND started_at >= @a AND started_at < @b",
+    { p: s.person_id, id: s.id, a: nz.at(day), b: nz.at(nz.addDays(day, 1)) });
+  // Clocked out for lunch themselves? Then it's already off.
+  return others.some(function (o) { return o.break_minutes > 0 || Math.abs(started - new Date(o.ended_at)) >= BREAK_MINUTES * 60000; }) ? 0 : BREAK_MINUTES;
+}
+// Shares a shift's break over its tasks by how long each took, in whole minutes, so the tasks still add up to the shift.
+function shareBreak(tasks, minutes) {
+  const total = tasks.reduce(function (n, t) { return n + (new Date(t.ended) - new Date(t.started)); }, 0);
+  let done = 0; let given = 0;
+  tasks.forEach(function (t) {
+    done += new Date(t.ended || t.started) - new Date(t.started);
+    const upTo = total > 0 ? Math.round(minutes * done / total) : 0;
+    t.off = upTo - given;
+    given = upTo;
+  });
+  return tasks;
+}
 
 function clockIn(person, d) {
   return oneAtATime(person.id, async function () {
@@ -174,6 +197,13 @@ function clockIn(person, d) {
       if (open) {
         await q("UPDATE shifts SET status = 'needs_finish' WHERE id = @id", { id: open.id });
         await log(q, person.name, 'shifts', open.id, { status: 'open' }, { status: 'needs_finish' });
+      }
+      // Back from a lunch they clocked out for: give back the half hour taken off the morning.
+      const before = await q("SELECT id, ended_at FROM shifts WHERE person_id = @p AND status = 'done' AND started_at >= @a AND break_minutes > 0", { p: person.id, a: nz.at(nz.day(at)) });
+      for (const b of before) {
+        if (at - new Date(b.ended_at) < BREAK_MINUTES * 60000) continue;
+        await q('UPDATE shifts SET break_minutes = 0 WHERE id = @id', { id: b.id });
+        await log(q, person.name, 'shifts', b.id, { break_minutes: BREAK_MINUTES }, { break_minutes: 0 });
       }
       const ph = await q('INSERT INTO clock_photos (person_id, taken_at, data) OUTPUT INSERTED.id VALUES (@p, @at, @data)', { p: person.id, at: at, data: photo });
       const s = await q("INSERT INTO shifts (person_id, status, started_at, in_photo_id, in_lat, in_lng, in_accuracy) OUTPUT INSERTED.id VALUES (@p, 'open', @at, @ph, @lat, @lng, @acc)",
@@ -213,12 +243,13 @@ function clockOut(person, d) {
     if (!s) throw new Refused("You're not clocked in.", 409);
     if (forgot(s)) throw new Refused("You didn't clock out last time. Your supervisor will set that finish time.", 409);
     const at = now();
+    const off = await breakFor(s, at);
     await inOneGo(async function (q) {
       const ph = await q('INSERT INTO clock_photos (person_id, taken_at, data) OUTPUT INSERTED.id VALUES (@p, @at, @data)', { p: person.id, at: at, data: photo });
       await q('UPDATE time_entries SET ended_at = @at WHERE shift_id = @s AND ended_at IS NULL', { at: at, s: s.id });
-      await q("UPDATE shifts SET status = 'done', ended_at = @at, out_photo_id = @ph, out_lat = @lat, out_lng = @lng, out_accuracy = @acc WHERE id = @s",
-        { at: at, ph: ph[0].id, lat: gps.lat, lng: gps.lng, acc: gps.acc, s: s.id });
-      await log(q, person.name, 'shifts', s.id, null, { clocked_out: at });
+      await q("UPDATE shifts SET status = 'done', ended_at = @at, break_minutes = @off, out_photo_id = @ph, out_lat = @lat, out_lng = @lng, out_accuracy = @acc WHERE id = @s",
+        { at: at, off: off, ph: ph[0].id, lat: gps.lat, lng: gps.lng, acc: gps.acc, s: s.id });
+      await log(q, person.name, 'shifts', s.id, null, { clocked_out: at, break_minutes: off });
     });
     return getMe(person);
   });
@@ -232,8 +263,8 @@ function shiftOut(s, entries) {
     in_photo: s.in_photo_id, out_photo: s.out_photo_id,
     in_place: s.in_lat === null ? null : { lat: Number(s.in_lat), lng: Number(s.in_lng), accuracy: s.in_accuracy },
     out_place: s.out_lat === null ? null : { lat: Number(s.out_lat), lng: Number(s.out_lng), accuracy: s.out_accuracy },
-    fixed_by: s.fixed_by || '', fixed_reason: s.fixed_reason || '',
-    tasks: entries.filter(function (e) { return e.shift_id === s.id; }).map(function (e) { return Object.assign({ id: e.id, started: e.started_at, ended: e.ended_at }, entryTask(e)); })
+    fixed_by: s.fixed_by || '', fixed_reason: s.fixed_reason || '', break_minutes: s.break_minutes,
+    tasks: shareBreak(entries.filter(function (e) { return e.shift_id === s.id; }).map(function (e) { return Object.assign({ id: e.id, started: e.started_at, ended: e.ended_at, variation: e.hours_kind === 'variation' ? e.variation_note || 'Variation' : '' }, entryTask(e)); }), s.break_minutes)
   };
 }
 async function shiftsWhere(where, params) {
@@ -296,11 +327,42 @@ async function setFinish(supervisor, shiftId, d) {
     if (end - started > FORGOT_HOURS * 3600000 || end > now()) throw new Refused("That finish time doesn't fit with when they started.");
     const last = (await query('SELECT * FROM time_entries WHERE shift_id = @s AND ended_at IS NULL', { s: s.id }))[0];
     if (end <= new Date(last.started_at)) throw new Refused('They switched tasks after that time, so they were still working then.');
+    const off = await breakFor(s, end);
     await inOneGo(async function (q) {
       await q('UPDATE time_entries SET ended_at = @at WHERE shift_id = @s AND ended_at IS NULL', { at: end, s: s.id });
-      await q("UPDATE shifts SET status = 'done', ended_at = @at, fixed_by = @by, fixed_reason = @why WHERE id = @s", { at: end, by: supervisor.name, why: reason, s: s.id });
-      await log(q, supervisor.name, 'shifts', s.id, { status: s.status }, { finish_set: end, reason: reason });
+      await q("UPDATE shifts SET status = 'done', ended_at = @at, break_minutes = @off, fixed_by = @by, fixed_reason = @why WHERE id = @s", { at: end, off: off, by: supervisor.name, why: reason, s: s.id });
+      await log(q, supervisor.name, 'shifts', s.id, { status: s.status }, { finish_set: end, reason: reason, break_minutes: off });
     });
+    return { ok: true };
+  });
+}
+
+// A supervisor marks a task as a variation (or back to normal), or puts it on the right task. Times never change here.
+async function changeEntry(supervisor, entryId, d) {
+  const found = (await query('SELECT person_id FROM time_entries WHERE id = @id', { id: Number(entryId) || 0 }))[0];
+  if (!found) throw new Refused("Can't find that task.", 404);
+  return oneAtATime(found.person_id, async function () {
+    const e = (await query('SELECT * FROM time_entries WHERE id = @id', { id: Number(entryId) }))[0];
+    if (!e) throw new Refused("Can't find that task.", 404);
+    const before = Object.assign(entryTask(e), { hours_kind: e.hours_kind, variation_note: e.variation_note });
+    if (d.hours_kind !== undefined) {
+      if (d.hours_kind !== 'normal' && d.hours_kind !== 'variation') throw new Refused('Pick normal or variation.');
+      const note = d.hours_kind === 'variation' ? String(d.variation_note || '').trim().slice(0, 200) : null;
+      if (note === '') throw new Refused('Say what the variation is.');
+      if (d.hours_kind === 'variation' && !e.job_number) throw new Refused('Put it on a job first. A variation has to belong to one.');
+      await inOneGo(async function (q) {
+        await q('UPDATE time_entries SET hours_kind = @k, variation_note = @n WHERE id = @id', { k: d.hours_kind, n: note, id: e.id });
+        await log(q, supervisor.name, 'time_entries', e.id, before, { hours_kind: d.hours_kind, variation_note: note });
+      });
+    } else {
+      const t = await checkTask(d.task);
+      if (!t.job && e.hours_kind === 'variation') throw new Refused("That's marked as a variation, so it has to stay on a job.");
+      await inOneGo(async function (q) {
+        await q('UPDATE time_entries SET work_type = @w, job_number = @job, ref = @ref, cast_date = @cast, production_item_id = @item, note = @note WHERE id = @id',
+          { w: t.work_type, job: t.job, ref: t.ref, cast: t.cast, item: t.item, note: t.note, id: e.id });
+        await log(q, supervisor.name, 'time_entries', e.id, before, { task: t });
+      });
+    }
     return { ok: true };
   });
 }
@@ -312,22 +374,24 @@ async function hoursByJob(from, to) {
   const list = await shiftsWhere('s.started_at >= @a AND s.started_at < @b', { a: nz.at(a), b: nz.at(nz.addDays(b, 1)) });
   const rows = {};
   let total = 0;
+  let variation = 0;
   let waiting = 0;
   list.forEach(function (s) {
     if (s.status === 'needs_finish') { waiting += 1; return; }
     s.tasks.forEach(function (t) {
-      const ms = new Date(t.ended || now()) - new Date(t.started);
-      const k = JSON.stringify([t.job, t.ref || t.note, t.cast, t.work_type]);
-      if (!rows[k]) rows[k] = { job: t.job, ref: t.ref, cast: t.cast, note: t.ref ? '' : t.note, work_type: t.work_type, ms: 0, people: [] };
+      const ms = new Date(t.ended || now()) - new Date(t.started) - t.off * 60000;
+      const k = JSON.stringify([t.job, t.ref || t.note, t.cast, t.work_type, t.variation]);
+      if (!rows[k]) rows[k] = { job: t.job, ref: t.ref, cast: t.cast, note: t.ref ? '' : t.note, work_type: t.work_type, variation: t.variation, ms: 0, people: [] };
       rows[k].ms += ms;
       if (rows[k].people.indexOf(s.person_id) < 0) rows[k].people.push(s.person_id);
       total += ms;
+      if (t.variation) variation += ms;
     });
   });
   return {
-    from: a, to: b, total_ms: total, waiting: waiting,
+    from: a, to: b, total_ms: total, variation_ms: variation, waiting: waiting,
     rows: Object.keys(rows).map(function (k) { const r = rows[k]; r.people = r.people.length; return r; })
-      .sort(function (x, y) { return (x.job === '') - (y.job === '') || (x.job < y.job ? -1 : x.job > y.job ? 1 : 0) || (x.ref < y.ref ? -1 : x.ref > y.ref ? 1 : 0); })
+      .sort(function (x, y) { return (x.job === '') - (y.job === '') || (x.job < y.job ? -1 : x.job > y.job ? 1 : 0) || (x.variation !== '') - (y.variation !== '') || (x.ref < y.ref ? -1 : x.ref > y.ref ? 1 : 0); })
   };
 }
 
@@ -337,4 +401,4 @@ async function getPhoto(person, id) {
   return r && (person.role === 'supervisor' || r.person_id === person.id) ? r.data : null;
 }
 
-module.exports = { now, getBoard, waitingForFinish, WORK_TYPES, TEAMS, Refused, clockNow, forgetBoard, getNames, getMe, findWork, clockIn, switchTask, clockOut, myWeek, getCrew, setFinish, hoursByJob, getPhoto };
+module.exports = { now, getBoard, shiftsWhere, changeEntry, WORK_TYPES, TEAMS, Refused, clockNow, forgetBoard, getNames, getMe, findWork, clockIn, switchTask, clockOut, myWeek, getCrew, setFinish, hoursByJob, getPhoto };

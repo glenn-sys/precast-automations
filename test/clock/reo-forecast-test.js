@@ -51,28 +51,34 @@ const PHOTO = 'data:image/jpeg;base64,' + Buffer.concat([Buffer.from([0xFF, 0xD8
 
   check('defaults to this week', r.from === '2026-12-14' && r.to === '2026-12-20', r.from);
   check('a panel shared by two teams is one line, with one total', r.panels.filter(function (p) { return p.ref === 'PA1'; }).length === 1 && get('PA1').forecast === 17 && get('PA1').planned.length === 2, get('PA1'));
-  check('two people for 5 hours each is 10, plus 2 so far today', get('PA1').clocked === 12 && get('PA1').left === 5, get('PA1'));
+  check('two people for 5 hours each, less half an hour each, plus 2 so far today', get('PA1').clocked === 11 && get('PA1').left === 6, get('PA1'));
   check('shows who is on it now', get('PA1').on_now.length === 1 && get('PA1').on_now[0] === who(2).name);
   check('extra hours count, and show as waiting for Paul', get('PA2').forecast === 10 && get('PA2').waiting === 2);
   check('rework isn\'t forecast', get('PA2').rework === 3);
-  check('steel fixing and cut & bend are kept apart, and chippy hours stay out', get('PA2').clocked === 9 && get('PA2', 'C&B').clocked === 2 && get('PA2', 'C&B').forecast === 2);
+  check('steel fixing and cut & bend are kept apart, and chippy hours stay out', get('PA2').clocked === 8.5 && get('PA2', 'C&B').clocked === 2 && get('PA2', 'C&B').forecast === 2);
   check('declined hours aren\'t forecast', get('PA4').forecast === 4);
   check('a forgotten clock-out isn\'t counted', get('PA4').clocked === 0 && !get('PA4').on_now.length, get('PA4'));
   check('cast with nothing clocked is flagged', get('PA3').missed === true && get('PA1').missed === false);
-  check('a cage split over two weeks shows its whole forecast and all its hours', get('BIG').forecast === 30 && get('BIG').clocked === 6, get('BIG'));
-  check('the same number on another job isn\'t mixed in', get('P1').job === '9001' && get('P1').forecast === 6 && get('P1').left === -1, get('P1'));
+  check('a cage split over two weeks shows its whole forecast and all its hours', get('BIG').forecast === 30 && get('BIG').clocked === 5.5, get('BIG'));
+  check('the same number on another job isn\'t mixed in', get('P1').job === '9001' && get('P1').forecast === 6 && get('P1').left === -0.5, get('P1'));
   check('one job casting it twice close together is one plan, like the Reo Planner', get('VP1').forecast === 2.84, get('VP1'));
   check('a panel not on the Production Board still shows', get('GHOST').job === '' && get('GHOST').forecast === 2);
   check('counts the panels over', r.over === 1, r.panels.filter(function (p) { return p.left < -0.1; }));
   check('reo hours on a panel nobody planned', r.unplanned.length === 1 && r.unplanned[0].ref === 'NOPLAN' && r.unplanned[0].clocked_week === 2.5, r.unplanned);
   check('reo hours not on a panel', r.other_hours === 1.5, r.other_hours);
-  const reoClocked = db.prepare("SELECT SUM((julianday(COALESCE(e.ended_at, '2026-12-15T22:00:00.000Z')) - julianday(e.started_at)) * 24) AS h FROM time_entries e JOIN shifts s ON s.id = e.shift_id WHERE e.work_type IN ('FIX','C&B') AND NOT (s.status = 'open' AND s.person_id = ?)").get(who(6).id).h;
+  const reoClocked = db.prepare("SELECT SUM((julianday(COALESCE(e.ended_at, '2026-12-15T22:00:00.000Z')) - julianday(e.started_at)) * 24) AS h FROM time_entries e JOIN shifts s ON s.id = e.shift_id WHERE e.work_type IN ('FIX','C&B') AND NOT (s.status = 'open' AND s.person_id = ?)").get(who(6).id).h - db.prepare('SELECT SUM(s.break_minutes) / 60.0 AS h FROM shifts s WHERE s.person_id <> ?').get(who(5).id).h;
   check('no clocked reo hour goes missing: planned + unplanned + other = everything clocked', Math.abs(r.clocked + 2.5 + 1.5 - reoClocked) < 0.02, [r.clocked, reoClocked]);
+
+  const pa2 = db.prepare("SELECT id FROM time_entries WHERE ref = 'PA2' AND work_type = 'FIX'").get().id;
+  await clock.changeEntry(who(0), pa2, { hours_kind: 'variation', variation_note: 'Design change' });
+  r = await reoForecast();
+  check('a variation doesn\'t use up the forecast, and still shows', get('PA2').clocked === 0 && r.variation_hours === 8.5, get('PA2'));
+  await clock.changeEntry(who(0), pa2, { hours_kind: 'normal' });
 
   db.exec("UPDATE production_items SET cast_date = '2026-12-21' WHERE ref = 'PA1'");
   clock.forgetBoard();
   r = await reoForecast();
-  check('when the cast day moves, forecast and hours stay together', r.panels.filter(function (p) { return p.ref === 'PA1'; }).length === 1 && get('PA1').clocked === 12 && get('PA1').forecast === 17 && get('PA1').cast === '2026-12-21', get('PA1'));
+  check('when the cast day moves, forecast and hours stay together', r.panels.filter(function (p) { return p.ref === 'PA1'; }).length === 1 && get('PA1').clocked === 11 && get('PA1').forecast === 17 && get('PA1').cast === '2026-12-21', get('PA1'));
   const before = JSON.stringify(db.prepare('SELECT * FROM reo_plan_entries').all());
   await reoForecast('2026-12-07');
   check('the Reo board is never changed', JSON.stringify(db.prepare('SELECT * FROM reo_plan_entries').all()) === before);

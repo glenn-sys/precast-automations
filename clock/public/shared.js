@@ -40,10 +40,12 @@ function dayBar(shift) {
       return '<i class="t-' + esc(t.work_type.replace('&', '')) + (t.ended ? '' : ' live') + '" style="width:' + Math.max(0.5, w) + '%">' + (w > 18 ? '<b>' + esc(taskTitle(t)) + '</b>' : '') + '</i>';
     }).join('') + '</div><div class="bar-ends"><span>' + clockTime(shift.started) + '</span><span>' + (shift.ended ? clockTime(shift.ended) : 'now') + '</span></div>';
 }
-function taskList(shift) {
+// Hours that count: the time between clock in and out, less the break.
+function workedMs(s) { return (s.ended ? +new Date(s.ended) : nowMs()) - new Date(s.started) - (s.break_minutes || 0) * 60000; }
+function taskList(shift, edit) {
   return '<ul class="tasks">' + shift.tasks.map(function (t) {
     const end = t.ended ? +new Date(t.ended) : shift.status === 'needs_finish' ? null : nowMs();
-    return '<li><i class="dot t-' + esc(t.work_type.replace('&', '')) + '"></i><div><strong>' + esc(taskTitle(t)) + '</strong><span>' + esc(taskSub(t)) + '</span></div>' +
-      '<div class="r"><strong>' + (end === null ? '–' : hm(end - new Date(t.started))) + '</strong><span>' + clockTime(t.started) + ' to ' + (t.ended ? clockTime(t.ended) : end === null ? '?' : 'now') + '</span></div></li>';
-  }).join('') + '</ul>';
+    return '<li><i class="dot t-' + esc(t.work_type.replace('&', '')) + '"></i><div><strong>' + esc(taskTitle(t)) + '</strong><span>' + esc(taskSub(t)) + '</span>' + (t.variation ? '<span class="vary">Variation: ' + esc(t.variation) + '</span>' : '') + (edit ? edit(t) : '') + '</div>' +
+      '<div class="r"><strong>' + (end === null ? '–' : hm(end - new Date(t.started) - (t.off || 0) * 60000)) + '</strong><span>' + clockTime(t.started) + ' to ' + (t.ended ? clockTime(t.ended) : end === null ? '?' : 'now') + '</span></div></li>';
+  }).join('') + '</ul>' + (shift.break_minutes ? '<p class="mute small">' + shift.break_minutes + 'm taken off for smoko and lunch</p>' : '');
 }

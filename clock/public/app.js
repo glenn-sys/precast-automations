@@ -96,7 +96,7 @@ function home(state, done) {
     on('switch', function () { pick('Switch to', cur.work_type, async function (task) { home(await api('/api/switch', { task: task })); }); });
     on('stop', function () { camera('Clock out', 'stop', function (shot) { return api('/api/clock-out', shot); }); });
   } else {
-    const worked = me.today.reduce(function (n, x) { return n + (new Date(x.ended) - new Date(x.started)); }, 0);
+    const worked = me.today.reduce(function (n, x) { return n + workedMs(x); }, 0);
     const last = me.today[me.today.length - 1];
     show('<div class="screen">' + (done && last ? '<div><p class="done-tick">Clocked out at ' + clockTime(last.ended) + '</p></div>' : '') +
       '<div><h1>Kia ora ' + esc(first) + '</h1><p class="mute">' + esc(dayName(nowMs(), true)) + '</p></div>' + late +
@@ -235,12 +235,12 @@ async function week(start) {
   let r;
   try { r = await api('/api/my-week' + (start ? '?week=' + start : '')); } catch (e) { if (e.code === 401) return goStart(); return alertNote(e.message); }
   setNow(r.now);
-  const total = r.shifts.reduce(function (n, s) { return n + (s.status === 'needs_finish' ? 0 : (s.ended ? new Date(s.ended) : nowMs()) - new Date(s.started)); }, 0);
+  const total = r.shifts.reduce(function (n, s) { return n + (s.status === 'needs_finish' ? 0 : workedMs(s)); }, 0);
   const thisWeek = nowMs() < Date.parse(isoPlus(r.week, 7)) - 11 * 3600000;
   header();
   show('<div class="screen"><button class="back" id="back">‹ Back</button><div class="row"><h1>' + hm(total) + '</h1><button class="step" id="prev" aria-label="Week before">‹</button><button class="step" id="next" aria-label="Week after"' + (thisWeek ? ' disabled' : '') + '>›</button></div>' +
     '<p class="mute">Week of ' + esc(castDay(r.week)) + '</p>' + (r.shifts.map(function (s) {
-      return '<section><h2>' + esc(dayName(s.started)) + ' <span class="mute">' + (s.status === 'needs_finish' ? 'Needs a finish time' : hm((s.ended ? new Date(s.ended) : nowMs()) - new Date(s.started))) + '</span></h2>' +
+      return '<section><h2>' + esc(dayName(s.started)) + ' <span class="mute">' + (s.status === 'needs_finish' ? 'Needs a finish time' : hm(workedMs(s))) + '</span></h2>' +
         (s.fixed_by ? '<p class="mute">Finish time set by ' + esc(s.fixed_by) + ': ' + esc(s.fixed_reason) + '</p>' : '') + taskList(s) + '</section>';
     }).join('') || '<p>No hours this week.</p>') + '</div>');
   on('back', refresh);

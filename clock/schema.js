@@ -27,6 +27,12 @@ const STEPS = [
     'CREATE INDEX ix_time_job ON time_entries (job_number, ref)']
 ];
 
+// Added after the tables were first made
+const COLUMNS = [
+  ['shifts', 'break_minutes', 'INT NOT NULL DEFAULT 0'], // smoko and lunch, taken off when the shift ends
+  ['time_entries', 'variation_note', 'NVARCHAR(200) NULL'] // what the variation is, when hours_kind is 'variation'
+];
+
 async function ensureSchema(pool) {
   const made = [];
   for (const step of STEPS) {
@@ -34,6 +40,13 @@ async function ensureSchema(pool) {
     if (r.recordset[0].id === null) {
       for (const s of step.slice(1)) await pool.request().batch(s);
       made.push(step[0]);
+    }
+  }
+  for (const c of COLUMNS) {
+    const r = await pool.request().query("SELECT COL_LENGTH('dbo." + c[0] + "', '" + c[1] + "') AS len");
+    if (r.recordset[0].len === null) {
+      await pool.request().batch('ALTER TABLE ' + c[0] + ' ADD ' + c[1] + ' ' + c[2]);
+      made.push(c[0] + '.' + c[1]);
     }
   }
   return made;

@@ -30,6 +30,8 @@ function toDates(row) {
 function run(q, p) {
   const oid = /OBJECT_ID\('dbo\.(\w+)'/.exec(q);
   if (oid) return [{ id: db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(oid[1]) ? 1 : null }];
+  const col = /COL_LENGTH\('dbo\.(\w+)', '(\w+)'\)/.exec(q);
+  if (col) return [{ len: db.prepare('SELECT 1 AS x FROM pragma_table_info(?) WHERE name = ?').get(col[1], col[2]) ? 4 : null }];
   const s = db.prepare(toSqlite(q));
   const used = {};
   Object.keys(p).forEach(function (k) {
