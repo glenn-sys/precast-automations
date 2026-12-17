@@ -44,4 +44,5 @@ const call = async function (cookie, path, body) {
   const live = await fetch('https://precast-reo-demo-gsa9ewerhsb5caen.newzealandnorth-01.azurewebsites.net/board');
   say('live Reo Planner still up', live.status === 200, live.status);
   console.log(bad ? bad + ' FAILED' : 'ALL GOOD');
+  process.exit(bad ? 1 : 0); // don't wait on open connections
 })().catch(function (e) { console.log('FAILED', e.message); });
