@@ -1,4 +1,5 @@
 // Sets up the test database for the clock's test app. Run in Azure Cloud Shell, signed in as the database admin (no password needed):
+//   node database.js tidy    removes the made-up Aroha Demo's shifts (made by check.js)
 //   node database.js look    only looks: what's in the test database
 //   node database.js setup   makes the clock's own tables and gives the test app its access
 //   node database.js fill    brings the test copy of the Reo board up to date enough to try the clock: staff names and a made-up plan
@@ -75,7 +76,10 @@ const OWN = ['people', 'shifts', 'time_entries', 'clock_photos'];
       }
       console.log('made-up plan lines added:', n);
     }
-  } else console.log('Use: node database.js look | setup | fill');
+  } else if (process.argv[2] === 'tidy') {
+    const mine = "person_id IN (SELECT id FROM people WHERE name = 'Aroha Demo')";
+    for (const t of ['time_entries', 'shifts', 'clock_photos']) console.log('removed from ' + t + ':', (await pool.request().query('DELETE FROM ' + t + ' WHERE ' + mine)).rowsAffected[0]);
+  } else console.log('Use: node database.js look | setup | fill | tidy');
   await pool.close();
   console.log('DONE');
 })().catch(function (e) { console.error('FAILED', e.message); process.exit(1); });
