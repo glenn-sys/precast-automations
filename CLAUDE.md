@@ -9,7 +9,7 @@
 - The build for Precast HQ's move off SharePoint Excel workbooks onto one connected system.
 - Client: Paul (Precast HQ). Builder: Glenn.
 - The end goal: one central database plus one front end (web app) for every department. Excel is kept for reports only.
-- Current phase: **Reo Planner**, live since 16 Dec 2026 and being shown to Paul. Emerson isn't using it yet.
+- Current phase: **Reo Planner**, live since 16 Dec 2026. Emerson is training on it (17 Dec).
 
 ## Key documents
 - `docs/current-and-future-state.md`: the plan Paul agreed. Why, costs, security, AI agent.

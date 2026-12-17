@@ -1,6 +1,6 @@
 # Handover
 
-Last updated: 17 Dec 2026, 10:25am.
+Last updated: 17 Dec 2026, 1:15pm. **Wrapped up for now (Glenn).** Nothing is half-built and nothing is waiting to go live.
 
 **For a new chat:** read this, `CLAUDE.md` and `DEMO-RULES.md`, then wait for Glenn's instruction. Don't start any task on your own. The step-by-step plan is `claude/reo-planner-build-plan.md` in the claude.ai Project "Precast" (not in this repo). Paul's brief is `claude/demo-build-handover.md` in the same place.
 
@@ -9,7 +9,9 @@ Last updated: 17 Dec 2026, 10:25am.
 - Plan steps 1, 2, 3 and 5 are done and live: locked budget, click to plan, change on the Board, long cages.
 - **Extra hours with Paul's approval are live** (17 Dec, 9:38am, commit 2c6c671). Checked on the live app as "Glenn test" (plan over, raise, add to a planned panel, remove); test entries removed. Approve and Decline weren't pressed on live, because they log as Paul.
 - The Board is stripped back to planning only (Glenn, 16 Dec).
-- **Emerson is about to switch from the workbook to the app** (Glenn, 17 Dec). Extra hours was the last missing feature. See "Switching Emerson over" below.
+- **Emerson is training on the app** (Glenn, 17 Dec), still using the workbook until he switches. See "Switching Emerson over" below.
+- An email to Paul with both guides was drafted 17 Dec; Glenn sends it himself.
+- Not answered yet: are Johnathon and Jonathan the same person? They count as two on the Rework page.
 
 ## What the Board does (`/board`, the front page)
 **Its one job: which team ties which panel, and when. Add nothing else unless Glenn asks.**
@@ -50,9 +52,9 @@ Last updated: 17 Dec 2026, 10:25am.
 ## Testing and going live
 - `npm install` in `app/`, then from the repo folder:
   - `node test/step1-budget-lock.js` (42 checks)
-  - `node test/move-and-carry.js` (20 checks)
+  - `node test/move-and-carry.js` (22 checks)
   - `node test/extra-hours.js` (38 checks)
-  - `node test/rework.js` (27 checks)
+  - `node test/rework.js` (28 checks)
   - `node test/rework-log.js` (18 checks)
   - `node test/follow-workbook.js` (15 checks)
   - `node test/workbook-off.js` (3 checks)
@@ -62,7 +64,7 @@ Last updated: 17 Dec 2026, 10:25am.
 - To look at how the workbook does something, open the TEST copy in Viewing mode, not the live one.
 
 ## Next
-1. **Rework: live since 16 Dec, about 3pm (Glenn OK'd it).** To refresh from the workbook, press "Import from SharePoint now" on `/load` once, so the old rework bars get their panel numbers (it only fills blanks) and the Rework Log comes in.
+1. **Rework: done, live since 16 Dec, about 3pm (Glenn OK'd it).** The Rework Log was copied in up to 17 Dec; the workbook import is now switched off.
    - How it works: click a panel, **Add rework**: hours, start, team, day, Reason (required), Who. It saves as its own red bar, like the workbook. Click a red bar to change or remove it. A Rework total always shows under Planned.
    - Reasons are in `app/rework-issues.js`, copied from the live workbook's Lists tab (89 reasons, 8 headings; headings can't be picked).
    - **Rework page** (`/rework`, under More): total, by reason, by job, every entry; last 4 weeks, 3 months, 6 months or all. By staff member too (Glenn asked, 16 Dec): full hours for each person named, as the workbook does, with the part from a wrong detail sheet shown apart. Names are counted as typed, so Johnathon and Jonathan are two people. Trends' rework chart uses the same list.
@@ -80,7 +82,7 @@ Last updated: 17 Dec 2026, 10:25am.
 2. Done 17 Dec, about 9:57am: last read of the workbook (nothing new), then `REO_REFRESH=off` set in Azure (Glenn OK'd). The Production Board link is still on.
 3. Done 17 Dec: the flow "Reo Budget Check – Live" (4pm email) is turned off in Power Automate. Turn it back on there if needed.
 4. Done 17 Dec, about 10:13am: the 56 entries on Sat 12 and Mon 14 to Thu 17 Dec were removed from the app (Glenn OK'd), for Emerson to put in as training. The staff stayed. Logged in `audit_log` as "Glenn (training reset)". The workbook wasn't touched.
-5. Live 17 Dec: with `REO_REFRESH=off`, "Load data" has no Reo workbook button or upload, and an import is refused (`test/workbook-off.js`).
+5. Live 17 Dec, 10:12am (commit 274f3c9): with `REO_REFRESH=off`, "Load data" has no Reo workbook button or upload, and an import is refused (`test/workbook-off.js`).
    - **They're still using the workbook** while Emerson trains (Glenn, 17 Dec), so the app and the workbook will differ until he switches.
    - The app opens on the latest week with entries. Glenn doesn't want that changed (17 Dec): people can pick the week.
    - The 4pm email stays off: redundant now they're moving to the app (Glenn, 17 Dec).
@@ -92,7 +94,6 @@ Last updated: 17 Dec 2026, 10:25am.
   - Anything planned or changed in the app is never touched. If the same panel is in both, `/load` lists it under "On the Board twice" and a person removes one.
   - A blank week, or one that suddenly has less than half its lines, is left alone. Old lines are kept in `audit_log` (`reo_import`).
   - `POST /api/reo/sharepoint?preview=1` lists what would change without changing it.
-- Some entries this week were added in the app by someone trying it out. Leave them unless Glenn says.
 - The team KG total also counts KG lines from the workbook that have no hours, the same as the workbook's own total.
 
 ## SharePoint link (approved 15 Dec)
