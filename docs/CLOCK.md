@@ -42,7 +42,8 @@ Photo, GPS, works on a phone, clock in and out, job numbers to log hours against
 
 ## Breaks and variations (Glenn, 17 Dec)
 - **Smoko and lunch: half an hour off in all.** Taken when the shift ends, once a day, shared over the tasks by how long each took. Our assumption: only from a shift of 4 hours or more, and not if they clocked out for lunch themselves. `BREAK_MINUTES` and `BREAK_AFTER_HOURS` in `clock.js`.
-- **Staff clock on to a variation themselves** (Glenn, 18 Dec; this replaces "the supervisor decides" from 17 Dec). They tick "This is a variation", say what it is, and pick the job or panel. No approval step. A supervisor or manager can still mark one, or put it back to normal hours. It's itemised on its own line in Hours by job, and doesn't count against the Reo forecast.
+- **PARKED, needs a rework (Glenn, 18 Dec): a variation is extra work the client asked for that isn't in the job's scope, so it has no budget hours.** It isn't a tag on a task. Plan he said was "closer": its own item under a job, saying what the client asked for, that anyone can add and anyone can clock on to. The tick box on the staff screen is gone. What's below is how the code still stands until then.
+- Staff clock on to a variation themselves (Glenn, 18 Dec; this replaces "the supervisor decides" from 17 Dec). They tick "This is a variation", say what it is, and pick the job or panel. No approval step. A supervisor or manager can still mark one, or put it back to normal hours. It's itemised on its own line in Hours by job, and doesn't count against the Reo forecast.
 - A supervisor can move a task's hours to the right panel or job. The times don't change. Both are in `audit_log`.
 - **Parked for later (Glenn):** clocked hours filling in Actual on the Reo board; public holidays, annual leave and other leave.
 - Glenn wants suggestions kept to pieces that make a real difference to the build, not small features.
@@ -59,8 +60,18 @@ Photo, GPS, works on a phone, clock in and out, job numbers to log hours against
 - Supervisors and managers see the photo and a map of where the person was, side by side, for clock in and clock out (Glenn, 18 Dec: that's the point of having GPS with the photo). Team tab, tap a person.
 - The map is OpenStreetMap's free embed, loaded only when someone opens a person, so that one spot (no name) goes to OpenStreetMap.
 
+## Payroll (built 18 Dec)
+- **The focus (Glenn, 18 Dec): one line from start to finish.** Clock in, GPS, photo, pick the job, hours for the week, export to iPayroll. Do this well before adding more.
+- Payroll tab, managers only (`clock/payroll.js`). Week is Monday to Sunday by the day a shift starts.
+- **iPayroll file:** their "Spreadsheet" format from https://dev.ipayroll.co.nz/uploading: `id,name,T1,costCentre`. Uploaded by hand into an open payroll. It only holds ID, hours and cost centre, never clock times.
+- **Itemised timesheet:** every login, with times, job, break and hours, and a total for each person. Opens in Excel.
+- The iPayroll file won't download while anyone that week is still clocked in, needs a finish time, or has no iPayroll ID. Otherwise someone would be paid short.
+- Hours are rounded to two decimals along the running total, so every line adds up to the week exactly.
+- **To confirm with Paul:** (1) the code for ordinary hours (we use `T1`, the example in iPayroll's guide; setting `IPAYROLL_ORDINARY`); (2) overtime: everything goes in as ordinary time for now; (3) are job numbers set up in iPayroll as cost centres? If not, iPayroll rejects the file, and "Split hours by job number" has to be unticked; (4) is their pay week Monday to Sunday?
+- Not tested against a real iPayroll account.
+
 ## Testing
-- `npm install` isn't needed: `node test/clock/clock-test.js` (82 checks), `node test/clock/reo-forecast-test.js` (21 checks), `node test/clock/jobs-test.js` (18 checks) and `node test/clock/preview.js` (try it at localhost:8099). Needs Node 22.5 or newer.
+- `npm install` isn't needed: `node test/clock/clock-test.js` (82 checks), `node test/clock/reo-forecast-test.js` (21 checks), `node test/clock/jobs-test.js` (18 checks), `node test/clock/payroll-test.js` (21 checks) and `node test/clock/preview.js` (try it at localhost:8099). Needs Node 22.5 or newer.
 - Test staff are added only to a database whose name ends in `-test`: 24 people, 4 a team. Names come from the Reo Planner's staff list in that database, dealt out across the teams, topped up with made-up "Demo" names if it's short. **Never write real names in this repo.** PIN 1111, 2222 for the one supervisor in each team, 3333 for Manager Demo (stands in for Paul).
 - The stand-in isn't Azure SQL. The app itself was checked on `reo-demo-test` on 17 Dec (`scripts/clock-test-app/check.js`, 13 checks). **Still to check: a real iPhone and Android camera.**
 

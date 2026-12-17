@@ -49,6 +49,7 @@ const call = async function (cookie, path, body) {
   const jb = await call(boss, '/api/jobs');
   say('job budgets, from the Production Board', jb.code === 200 && jb.d.jobs.length > 0 && jb.d.jobs.some(function (j) { return j.budget > 0; }) && jb.d.can_edit === false, jb);
   say('supervisor can\'t set a budget', (await call(boss, '/api/jobs', { job: 'X', hours: { FIX: 1 } })).code === 403);
+  say('payroll is managers only', (await call(boss, '/api/payroll')).code === 403 && (await call(me, '/api/payroll/timesheet.csv')).code === 403);
   const live = await fetch('https://precast-reo-demo-gsa9ewerhsb5caen.newzealandnorth-01.azurewebsites.net/board');
   say('live Reo Planner still up', live.status === 200, live.status);
   console.log(bad ? bad + ' FAILED' : 'ALL GOOD');

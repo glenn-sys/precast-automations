@@ -17,6 +17,12 @@ async function reoNames() {
     .filter(function (n) { const k = n.toUpperCase(); if (!/^[^\d]{2,}$/.test(n) || seen[k]) return false; seen[k] = 1; return true; });
 }
 
+// Made-up iPayroll IDs, so the payroll file can be tried. Only if nobody has one yet.
+async function addTestIds() {
+  if (!IS_TEST_DB || (await query('SELECT 1 AS x FROM people WHERE payroll_id IS NOT NULL')).length) return;
+  for (const p of await query('SELECT id FROM people')) await query('UPDATE people SET payroll_id = @v WHERE id = @p', { v: 'TEST' + String(p.id).padStart(2, '0'), p: p.id });
+}
+
 // Stands in for Paul: the only one who can set job budgets. PIN 3333.
 async function addManager() {
   if (!IS_TEST_DB || (await query("SELECT 1 AS x FROM people WHERE role = 'manager'")).length) return;
@@ -24,7 +30,7 @@ async function addManager() {
 }
 
 async function addDemoStaff() {
-  if (!IS_TEST_DB || (await query('SELECT COUNT(*) AS n FROM people'))[0].n > 0) { await addManager(); return 0; }
+  if (!IS_TEST_DB || (await query('SELECT COUNT(*) AS n FROM people'))[0].n > 0) { await addManager(); await addTestIds(); return 0; }
   const names = (await reoNames()).concat(SPARE).slice(0, TEAMS.length * PER_TEAM);
   for (let i = 0; i < names.length; i++) {
     const team = TEAMS[i % TEAMS.length];
@@ -34,6 +40,7 @@ async function addDemoStaff() {
       { n: names[i], r: role, t: team.id, w: team.work[turn % team.work.length], h: hashPin(role === 'supervisor' ? '2222' : '1111'), at: new Date() });
   }
   await addManager();
+  await addTestIds();
   return names.length;
 }
 module.exports = { addDemoStaff };

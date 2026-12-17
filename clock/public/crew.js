@@ -17,7 +17,7 @@ function place(p, t, what, photo) {
 function person(s) {
   const cur = s.tasks[s.tasks.length - 1];
   const late = s.status === 'needs_finish';
-  return '<details class="person" data-id="' + s.id + '"><summary><img class="face" src="/api/photo/' + s.in_photo + '" alt=""><div><strong>' + esc(s.name) + '</strong><span>' + (only ? '' : esc(teamName(s.team)) + ' · ') +
+  return '<details class="person" data-id="' + s.id + '"><summary><img class="face" src="/api/photo/' + s.in_photo + '" alt=""><div><strong>' + esc(s.name) + '</strong><span>' + (only || !teamName(s.team) ? '' : esc(teamName(s.team)) + ' · ') +
     (late ? 'Clocked in ' + dayName(s.started) + ', ' + clockTime(s.started) : clockTime(s.started) + (s.ended ? ' to ' + clockTime(s.ended) : '')) + '</span>' + '<span class="see">' + (s.in_place ? 'Photo and location' : 'Photo, no location') + '</span></div>' +
     '<div class="what"><strong>' + esc(s.status === 'done' ? s.tasks.length + (s.tasks.length === 1 ? ' task' : ' tasks') : taskTitle(cur)) + '</strong><span>' + esc(s.status === 'done' ? s.tasks.map(taskTitle).join(', ') : taskSub(cur) + (late ? '' : ' · ' + hm(nowMs() - new Date(cur.started)))) + '</span></div>' +
     '<div class="hrs"><strong>' + (late ? '–' : hm(workedMs(s))) + '</strong></div></summary>' +
@@ -73,7 +73,7 @@ function wireTasks() {
 }
 async function team() {
   const r = await api('/api/crew' + (day ? '?day=' + day : ''));
-  setNow(r.now); setTypes(r.work_types); TEAMS = r.teams; day = r.day;
+  setNow(r.now); setTypes(r.work_types); TEAMS = r.teams; day = r.day; $('tabPay').hidden = r.role !== 'manager';
   if (only === null) only = r.my_team || '';
   const inTeam = function (x) { return !only || x.team === only; };
   ['on', 'unfinished', 'done', 'not_in'].forEach(function (k) { r[k] = r[k].filter(inTeam); });
@@ -192,20 +192,64 @@ function showJobs(openJob) {
     b.onclick = function () { const j = jobsData.jobs.filter(function (x) { return x.job === b.dataset.set; })[0]; const box = b.closest('.in'); box.innerHTML = jobForm(j); wireForm(box, j, back); };
   });
 }
+let payWeek = '';
+let payByJob = true;
+async function pay() {
+  const r = await api('/api/payroll' + (payWeek ? '?week=' + payWeek : ''));
+  if (tab !== 'pay') return;
+  payWeek = r.from;
+  const n = r.not_ready;
+  const todo = [n.open.length ? 'Still clocked in: ' + n.open.join(', ') : '', n.unfinished.length ? 'Needs a finish time (Team tab): ' + n.unfinished.join(', ') : '', n.no_id.length ? 'No iPayroll ID: ' + n.no_id.join(', ') : ''].filter(Boolean);
+  const days = [0, 1, 2, 3, 4, 5, 6].map(function (i) { return isoPlus(r.from, i); });
+  const f2 = function (h) { return h.toFixed(2); };
+  $('main').innerHTML = '<div class="row"><h1>Week of ' + esc(castDay(r.from)) + '</h1><button class="step" id="prev" aria-label="Week before">‹</button><button class="step" id="next" aria-label="Week after">›</button></div>' +
+    (todo.length ? '<div class="note"><strong>Not ready for payroll yet</strong>' + todo.map(function (t) { return '<br>' + esc(t); }).join('') + '</div>' : '') +
+    (r.people.length ? '<section class="panel" style="padding:18px"><div class="stack" style="align-items:flex-start"><label class="tick"><input type="checkbox" id="byJob"' + (payByJob ? ' checked' : '') + '><span>Split hours by job number</span></label>' +
+      '<div class="row"><button class="btn" id="dlPay"' + (todo.length || !r.total ? ' disabled' : '') + '>Download for iPayroll</button><button class="btn ghost" id="dlSheet">Download itemised timesheet</button></div></div></section>' : '') +
+    '<section class="panel" style="overflow-x:auto">' + (r.people.length ? '<table class="pay"><thead><tr><th>Staff</th><th>iPayroll ID</th>' + days.map(function (d) { return '<th class="n">' + esc(castDay(d).split(' ').slice(0, 2).join(' ')) + '</th>'; }).join('') + '<th class="n">Total</th></tr></thead><tbody>' +
+      r.people.map(function (p, i) {
+        return '<tr class="who"><td><button class="linkish" data-who="' + i + '" aria-expanded="false">' + esc(p.name) + '</button></td><td>' + (p.payroll_id ? '<button class="linkish idset" data-id="' + p.id + '" data-v="' + esc(p.payroll_id) + '">' + esc(p.payroll_id) + '</button>' : '<button class="linkish idset missing" data-id="' + p.id + '" data-v="">Add ID</button>') + '</td>' +
+          days.map(function (d) { return '<td class="n">' + (p.days[d] ? f2(p.days[d]) : '<span class="mute">–</span>') + '</td>'; }).join('') + '<td class="n"><strong>' + f2(p.hours) + '</strong></td></tr>' +
+          '<tr class="log" id="log' + i + '" hidden><td colspan="10"><table><thead><tr><th>Day</th><th>In</th><th>Out</th><th>Job</th><th>Panel or task</th><th class="n">Hours</th></tr></thead><tbody>' + p.lines.map(function (l) {
+            return '<tr><td>' + esc(castDay(l.day)) + '</td><td>' + clockTime(l.start) + '</td><td>' + clockTime(l.finish) + '</td><td>' + esc(l.job || 'None') + '</td><td>' + esc(l.ref || l.note || 'Whole job') + '</td><td class="n">' + f2(l.hours) + '</td></tr>';
+          }).join('') + '</tbody></table></td></tr>';
+      }).join('') + '<tr class="job"><td colspan="9">All staff</td><td class="n">' + f2(r.total) + '</td></tr></tbody></table>' : '<p class="empty" style="padding-top:18px">No hours that week.</p>') + '</section>';
+  $('prev').onclick = function () { payWeek = isoPlus(payWeek, -7); draw(); };
+  $('next').onclick = function () { payWeek = isoPlus(payWeek, 7); draw(); };
+  if ($('byJob')) $('byJob').onchange = function () { payByJob = this.checked; };
+  const get = function (path) { location.href = path; };
+  if ($('dlPay')) $('dlPay').onclick = function () { get('/api/payroll/ipayroll.csv?week=' + payWeek + (payByJob ? '&jobs=1' : '')); };
+  if ($('dlSheet')) $('dlSheet').onclick = function () { get('/api/payroll/timesheet.csv?week=' + payWeek); };
+  document.querySelectorAll('[data-who]').forEach(function (b) { b.onclick = function () { const l = $('log' + b.dataset.who); l.hidden = !l.hidden; b.setAttribute('aria-expanded', String(!l.hidden)); }; });
+  document.querySelectorAll('.idset').forEach(function (b) {
+    b.onclick = function () {
+      const td = b.parentNode;
+      editing = true;
+      td.innerHTML = '<form class="idform"><input class="field" maxlength="50" aria-label="iPayroll Person ID" value="' + esc(b.dataset.v) + '"><button class="btn">Save</button><span class="missing small"></span></form>';
+      td.querySelector('input').focus();
+      td.querySelector('form').onsubmit = async function (e) {
+        e.preventDefault();
+        try { await api('/api/payroll/id', { person_id: Number(b.dataset.id), payroll_id: td.querySelector('input').value }); editing = false; draw(); } catch (x) { td.querySelector('.missing').textContent = x.message; }
+      };
+    };
+  });
+}
 async function draw() {
+  $('tabPay').setAttribute('aria-selected', String(tab === 'pay'));
   $('tabBudget').setAttribute('aria-selected', String(tab === 'budget'));
   $('tabReo').setAttribute('aria-selected', String(tab === 'reo'));
   $('tabTeam').setAttribute('aria-selected', String(tab === 'team'));
   $('tabJobs').setAttribute('aria-selected', String(tab === 'jobs'));
-  try { await (tab === 'team' ? team() : tab === 'reo' ? reo() : tab === 'budget' ? budgets() : jobs()); } catch (e) {
+  try { await (tab === 'team' ? team() : tab === 'reo' ? reo() : tab === 'pay' ? pay() : tab === 'budget' ? budgets() : jobs()); } catch (e) {
     $('main').innerHTML = '<p class="note err">' + esc(e.message) + '</p>' + (e.code === 401 ? '<p><a href="/">Sign in on the clock first</a></p>' : '');
   }
 }
+$('tabPay').onclick = function () { editing = false; tab = 'pay'; draw(); };
 $('tabReo').onclick = function () { editing = false; tab = 'reo'; draw(); };
 $('tabTeam').onclick = function () { editing = false; tab = 'team'; draw(); };
 const needTypes = async function () { if (!Object.keys(TYPE_NAMES).length) { try { setTypes((await api('/api/me')).work_types); } catch (e) { /* draw shows why */ } } };
 $('tabJobs').onclick = async function () { await needTypes(); editing = false; tab = 'jobs'; draw(); };
 $('tabBudget').onclick = async function () { await needTypes(); editing = false; tab = 'budget'; draw(); };
 // Keeps itself up to date, unless someone is typing a finish time.
-timer = setInterval(function () { if (!document.hidden && !editing && !document.querySelector('details.person[open]') && tab !== 'jobs' && !Array.prototype.some.call(document.querySelectorAll('form input'), function (i) { return i.value || i === document.activeElement; })) draw(); }, 30000);
+timer = setInterval(function () { if (!document.hidden && !editing && !document.querySelector('details.person[open]') && tab !== 'jobs' && tab !== 'pay' && !Array.prototype.some.call(document.querySelectorAll('form input'), function (i) { return i.value || i === document.activeElement; })) draw(); }, 30000);
 draw();

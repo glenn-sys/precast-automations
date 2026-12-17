@@ -112,6 +112,9 @@ h2{font-size:17px;font-weight:500}
 .fc strong{font-weight:500}.fc span{display:block;font-size:14px;color:var(--mute)}.fc .why{color:var(--go)}.fc .missing{color:var(--warn)}
 .fc .diff{text-align:right;font-variant-numeric:tabular-nums}.fc .use{font-variant-numeric:tabular-nums}
 .meter{height:10px;border-radius:5px;background:#E3E6EA;margin-top:6px;overflow:hidden}.meter i{display:block;height:100%;background:var(--navy)}.meter.is-over i{background:var(--stop)}
+.btn:disabled{opacity:.45;cursor:default}.btn.ghost{background:#fff;color:var(--navy);border:2px solid var(--navy)}
+.pay th,.pay td{padding:8px 10px;white-space:nowrap}.pay th:first-child,.pay>tbody>tr>td:first-child{padding-left:18px}.pay .log>td{background:#F7F8F9;padding:4px 18px 14px}.pay .log table{max-width:760px}.pay .linkish.missing{color:var(--warn)}
+.idform{display:flex;gap:8px;align-items:center}.idform .field{width:120px;min-height:44px}
 details.jb>summary{list-style:none;cursor:pointer}details.jb>summary::-webkit-details-marker{display:none}
 .jb .in{padding:4px 18px 20px;display:flex;flex-direction:column;gap:16px;align-items:flex-start}.jb .in table{max-width:620px}.jb .in th,.jb .in td{padding:8px 12px 8px 0}
 .jb .scope{white-space:pre-wrap;max-width:70ch;overflow-wrap:anywhere}
