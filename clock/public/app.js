@@ -82,7 +82,7 @@ function home(state, done) {
   if (s) {
     const cur = s.tasks[s.tasks.length - 1];
     show('<div class="screen"><section class="on"><span class="label">On the clock since ' + clockTime(s.started) + '</span><span class="time" id="time"></span><div id="bar"></div></section>' + late +
-      '<section class="now"><span class="mute">Working on</span><strong>' + esc(taskTitle(cur)) + '</strong><span class="mute">' + esc(taskSub(cur)) + ' · <span id="task"></span></span></section>' +
+      '<section class="now"><span class="mute">Working on</span><strong>' + esc(taskTitle(cur)) + '</strong><span class="mute">' + esc(taskSub(cur)) + ' · <span id="task"></span></span>' + (cur.variation ? '<span class="vary">Variation: ' + esc(cur.variation) + '</span>' : '') + '</section>' +
       '<div class="stack"><button class="big" id="switch">Switch task</button><button class="big stop" id="stop">Clock out</button></div>' +
       (s.tasks.length > 1 ? '<section><h2>Today</h2><div id="list"></div></section>' : '') + '<button class="quiet push" id="out">Sign out</button></div>');
     const tick = function () {
@@ -123,14 +123,17 @@ function pick(title, type, then) {
   show('<div class="screen"><button class="back" id="back">‹ Back</button><h1>' + esc(title) + '</h1><div class="types" role="group" aria-label="Type of work">' +
     Object.keys(TYPE_NAMES).map(function (k) { return '<button data-t="' + esc(k) + '"' + (mineFirst.indexOf(k) < 0 ? ' hidden' : '') + '>' + esc(TYPE_NAMES[k]) + '</button>'; }).join('') + '</div>' +
     '<button class="linkish" id="allTypes" style="margin:-12px 0 -8px">Helping another team?</button>' +
+    '<label class="tick"><input type="checkbox" id="isVary"><span>This is a variation</span></label><input class="field" id="vary" maxlength="200" placeholder="What\'s the variation? e.g. Extra cast-ins" aria-label="What\'s the variation" hidden>' +
     '<input class="field" id="q" placeholder="Panel or job number" aria-label="Panel or job number" autocomplete="off" autocapitalize="characters" enterkeyhint="search">' +
     '<p id="msg" class="note err" hidden></p><ul class="picks" id="picks"></ul><div class="stack" id="other" hidden><h2>Not on a panel or job?</h2><input class="field" id="note" maxlength="200" placeholder="e.g. Cleaning the yard" aria-label="Say what you\'re doing"><button class="big line" id="useNote">Use this</button></div></div>');
   const oops = function (e) { if (!$('msg')) return; $('msg').textContent = e.message; $('msg').hidden = false; window.scrollTo(0, 0); };
   let busy = false;
   const choose = async function (task) {
     if (busy) return;
+    const vary = $('isVary').checked;
+    if (vary && !$('vary').value.trim()) { $('vary').focus(); return oops(new Error('Say what the variation is, then pick the job.')); }
     busy = true;
-    try { await then(Object.assign({ work_type: type }, task)); } catch (e) { busy = false; oops(e); }
+    try { await then(Object.assign({ work_type: type }, task, vary ? { is_variation: true, variation: $('vary').value } : {})); } catch (e) { busy = false; oops(e); }
   };
   const draw = async function () {
     document.querySelectorAll('.types button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.t === type)); });
@@ -147,9 +150,11 @@ function pick(title, type, then) {
     }).join('') + (r.more ? '<li class="mute" style="padding:12px 4px">' + r.more + ' more. Type a bit more to narrow it down.</li>' : '') ||
       (q ? '<li class="mute" style="padding:12px 4px">Nothing matches "' + esc(q) + '".</li>' : '');
     $('picks').querySelectorAll('button').forEach(function (b) { b.onclick = function () { const p = found[b.dataset.i]; choose({ kind: p.kind, ref: p.ref, job: p.job, cast: p.cast }); }; });
-    $('other').hidden = false;
+    $('other').hidden = $('isVary').checked; // a variation always belongs to a job
   };
   on('back', refresh);
+  $('isVary').onchange = function () { $('vary').hidden = !this.checked; $('other').hidden = this.checked; $('msg').hidden = true; if (this.checked) $('vary').focus(); };
+  $('vary').oninput = function () { $('msg').hidden = true; };
   if (!team) $('allTypes').hidden = true;
   on('allTypes', function () { document.querySelectorAll('.types button').forEach(function (b) { b.hidden = false; }); $('allTypes').hidden = true; });
   document.querySelectorAll('.types button').forEach(function (b) { b.onclick = function () { type = b.dataset.t; draw(); }; });

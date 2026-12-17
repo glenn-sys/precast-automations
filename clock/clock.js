@@ -151,6 +151,18 @@ async function checkTask(task) {
   throw new Refused("Pick what you're working on.");
 }
 
+// Staff can clock on to a job as a variation, saying what it is (Glenn, 18 Dec).
+async function checkPick(task) {
+  const t = await checkTask(task);
+  t.variation = null;
+  if (task.is_variation) {
+    t.variation = String(task.variation || '').trim().slice(0, 200);
+    if (!t.variation) throw new Refused('Say what the variation is.');
+    if (!t.job) throw new Refused('Pick the job the variation belongs to.');
+  }
+  return t;
+}
+
 function checkPhoto(photo) {
   const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(String(photo || ''));
   const data = m ? Buffer.from(m[1], 'base64') : null;
@@ -165,8 +177,8 @@ function checkGps(g) {
 }
 
 function addEntry(q, shiftId, personId, t, at) {
-  return q('INSERT INTO time_entries (shift_id, person_id, work_type, job_number, ref, cast_date, production_item_id, note, started_at) OUTPUT INSERTED.id' +
-    ' VALUES (@s, @p, @w, @job, @ref, @cast, @item, @note, @at)', { s: shiftId, p: personId, w: t.work_type, job: t.job, ref: t.ref, cast: t.cast, item: t.item, note: t.note, at: at });
+  return q('INSERT INTO time_entries (shift_id, person_id, work_type, job_number, ref, cast_date, production_item_id, note, hours_kind, variation_note, started_at) OUTPUT INSERTED.id' +
+    ' VALUES (@s, @p, @w, @job, @ref, @cast, @item, @note, @kind, @vary, @at)', { kind: t.variation ? 'variation' : 'normal', vary: t.variation, s: shiftId, p: personId, w: t.work_type, job: t.job, ref: t.ref, cast: t.cast, item: t.item, note: t.note, at: at });
 }
 async function openShift(personId) { return (await query("SELECT * FROM shifts WHERE person_id = @p AND status = 'open'", { p: personId }))[0] || null; }
 const forgot = function (s) { return now() - new Date(s.started_at) > FORGOT_HOURS * 3600000; };
@@ -198,7 +210,7 @@ function clockIn(person, d) {
   return oneAtATime(person.id, async function () {
     const photo = checkPhoto(d.photo);
     const gps = checkGps(d.gps);
-    const task = await checkTask(d.task);
+    const task = await checkPick(d.task || {});
     const at = now();
     const open = await openShift(person.id);
     if (open && !forgot(open)) throw new Refused("You're already clocked in.", 409);
@@ -227,12 +239,12 @@ function clockIn(person, d) {
 
 function switchTask(person, d) {
   return oneAtATime(person.id, async function () {
-    const task = await checkTask(d.task);
+    const task = await checkPick(d.task || {});
     const s = await openShift(person.id);
     if (!s || forgot(s)) throw new Refused("You're not clocked in.", 409);
     const cur = (await query('SELECT * FROM time_entries WHERE shift_id = @s AND ended_at IS NULL', { s: s.id }))[0];
     const c = entryTask(cur);
-    if (same(c.ref, task.ref) && same(c.job, task.job) && c.cast === (task.cast || '') && c.work_type === task.work_type && same(c.note, task.note)) throw new Refused("You're already on that.", 409);
+    if (same(c.ref, task.ref) && same(c.job, task.job) && c.cast === (task.cast || '') && c.work_type === task.work_type && same(c.note, task.note) && same(cur.hours_kind === 'variation' ? cur.variation_note : '', task.variation)) throw new Refused("You're already on that.", 409);
     const at = now();
     await inOneGo(async function (q) {
       // Picked the wrong one and changed it within the same minute: drop the empty piece.

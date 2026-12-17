@@ -42,7 +42,7 @@ Photo, GPS, works on a phone, clock in and out, job numbers to log hours against
 
 ## Breaks and variations (Glenn, 17 Dec)
 - **Smoko and lunch: half an hour off in all.** Taken when the shift ends, once a day, shared over the tasks by how long each took. Our assumption: only from a shift of 4 hours or more, and not if they clocked out for lunch themselves. `BREAK_MINUTES` and `BREAK_AFTER_HOURS` in `clock.js`.
-- **The supervisor decides what's a variation**, not the worker, and says what it is. It's itemised on its own line in Hours by job, and doesn't count against the Reo forecast.
+- **Staff clock on to a variation themselves** (Glenn, 18 Dec; this replaces "the supervisor decides" from 17 Dec). They tick "This is a variation", say what it is, and pick the job or panel. No approval step. A supervisor or manager can still mark one, or put it back to normal hours. It's itemised on its own line in Hours by job, and doesn't count against the Reo forecast.
 - A supervisor can move a task's hours to the right panel or job. The times don't change. Both are in `audit_log`.
 - **Parked for later (Glenn):** clocked hours filling in Actual on the Reo board; public holidays, annual leave and other leave.
 - Glenn wants suggestions kept to pieces that make a real difference to the build, not small features.
@@ -55,8 +55,12 @@ Photo, GPS, works on a phone, clock in and out, job numbers to log hours against
 - The page adds up every shift each time it opens. Fine for now; keep a running total once there's a year or so of shifts.
 - **On record for later (Glenn, 17 Dec): Paul uploads any job scope document, and it fills in the job page and the budget by itself.** Not now: Glenn doesn't want any AI in the app yet. It should fill in these same fields, and Paul should approve before staff can clock on.
 
+## Photo and location
+- Supervisors and managers see the photo and a map of where the person was, side by side, for clock in and clock out (Glenn, 18 Dec: that's the point of having GPS with the photo). Team tab, tap a person.
+- The map is OpenStreetMap's free embed, loaded only when someone opens a person, so that one spot (no name) goes to OpenStreetMap.
+
 ## Testing
-- `npm install` isn't needed: `node test/clock/clock-test.js` (77 checks), `node test/clock/reo-forecast-test.js` (21 checks), `node test/clock/jobs-test.js` (18 checks) and `node test/clock/preview.js` (try it at localhost:8099). Needs Node 22.5 or newer.
+- `npm install` isn't needed: `node test/clock/clock-test.js` (82 checks), `node test/clock/reo-forecast-test.js` (21 checks), `node test/clock/jobs-test.js` (18 checks) and `node test/clock/preview.js` (try it at localhost:8099). Needs Node 22.5 or newer.
 - Test staff are added only to a database whose name ends in `-test`: 24 people, 4 a team. Names come from the Reo Planner's staff list in that database, dealt out across the teams, topped up with made-up "Demo" names if it's short. **Never write real names in this repo.** PIN 1111, 2222 for the one supervisor in each team, 3333 for Manager Demo (stands in for Paul).
 - The stand-in isn't Azure SQL. The app itself was checked on `reo-demo-test` on 17 Dec (`scripts/clock-test-app/check.js`, 13 checks). **Still to check: a real iPhone and Android camera.**
 

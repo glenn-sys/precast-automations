@@ -26,8 +26,8 @@ const call = async function (cookie, path, body) {
   say('second clock in refused', r.code === 409, r);
   console.log('      waiting a minute...');
   await new Promise(function (ok) { setTimeout(ok, 61000); });
-  r = await call(me, '/api/switch', { task: task(p2) });
-  say('switch task', r.code === 200 && r.d.shift.tasks.length === 2, r);
+  r = await call(me, '/api/switch', { task: Object.assign({ is_variation: true, variation: 'Test variation' }, task(p2)) });
+  say('switch to a variation', r.code === 200 && r.d.shift.tasks.length === 2 && r.d.shift.tasks[1].variation === 'Test variation', r);
   const boss = (await call('', '/api/sign-in', { person_id: 1, pin: '2222' })).set.split(';')[0];
   const crew = await call(boss, '/api/crew');
   const a = crew.code === 200 && crew.d.on.filter(function (s) { return s.name === 'Aroha Demo'; })[0];

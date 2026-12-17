@@ -165,6 +165,19 @@ const CREW = ['Yara', 'Yara', 'Yara', 'Yara', 'Sam', 'Sam', 'Sam', 'Pia', 'Pia',
   const ben = await (async function () { db.prepare("UPDATE people SET role = 'worker' WHERE id = ?").run(idOf('Dani')); return signIn('Dani', '1111'); })();
   set('2026-12-18', '20:00'); await call(ben, '/api/clock-in', { task: { kind: 'other', work_type: 'PRO', note: 'Night pour' }, photo: PHOTO });
   set('2026-12-19', '04:00'); const n = (await call(ben, '/api/clock-out', { photo: PHOTO })).d;
+  // staff clocking on to a variation
+  set('2026-12-19', '06:00');
+  const vt = { kind: 'job', work_type: 'CHIP', job: '9002' };
+  check('a variation must say what it is', (await call(caleb, '/api/switch', { task: Object.assign({ is_variation: true, variation: ' ' }, vt) })).code === 400);
+  check('and belong to a job', (await call(caleb, '/api/switch', { task: { kind: 'other', work_type: 'CHIP', note: 'x', is_variation: true, variation: 'x' } })).code === 400);
+  const cv = await signIn('Eli', '1111').then(async function (c) { const r = await call(c, '/api/clock-in', { task: Object.assign({ is_variation: true, variation: 'Extra cast-ins' }, vt), photo: PHOTO, gps: GPS }); return { c: c, r: r }; });
+  check('staff clock on to one themselves', cv.r.code === 200 && cv.r.d.shift.tasks[0].variation === 'Extra cast-ins', cv.r);
+  set('2026-12-19', '08:00');
+  check('same job, normal hours, is a real switch', (await call(cv.c, '/api/switch', { task: vt })).d.shift.tasks.length === 2);
+  h = (await call(sam, '/api/hours?from=2026-12-14')).d;
+  check('only the variation part is a variation', h.variation_ms === 120 * MIN, h.variation_ms);
+  set('2026-12-19', '09:00'); await call(cv.c, '/api/clock-out', { photo: PHOTO });
+
   // breaks
   const pia = await signIn('Pia', (db.prepare("SELECT role FROM people WHERE name LIKE 'Pia'").get().role === 'supervisor') ? '2222' : '1111');
   const shift = async function (day, a, b) { set(day, a); await call(pia, '/api/clock-in', { task: { kind: 'other', work_type: 'PRO', note: 'x' }, photo: PHOTO }); set(day, b); return (await call(pia, '/api/clock-out', { photo: PHOTO })).d.today; };

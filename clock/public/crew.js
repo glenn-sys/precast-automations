@@ -6,18 +6,22 @@ let only = null; // which team to show: starts on the supervisor's own, '' = eve
 let timer = null;
 let reoWeek = '';
 
+// The photo and where they were, side by side. The map only loads when someone opens the person.
 function place(p, t, what, photo) {
-  return '<figure>' + (photo ? '<img src="/api/photo/' + photo + '" alt="Photo at ' + what + '">' : '') + '<div>' + what + ' ' + clockTime(t) + '<br>' +
-    (p ? '<a target="_blank" rel="noopener" href="https://www.google.com/maps?q=' + p.lat + ',' + p.lng + '">See on map</a> <span class="mute">within ' + p.accuracy + ' m</span>' : '<span class="missing">No location</span>') + '</div></figure>';
+  const d = 0.0025;
+  const box = p ? [p.lng - d * 1.6, p.lat - d, p.lng + d * 1.6, p.lat + d].map(function (n) { return n.toFixed(6); }).join('%2C') : '';
+  return '<figure><figcaption><strong>' + what + ' at ' + clockTime(t) + '</strong></figcaption><div class="pair">' + (photo ? '<img src="/api/photo/' + photo + '" alt="Photo">' : '') +
+    (p ? '<iframe title="Map of where they were" data-src="https://www.openstreetmap.org/export/embed.html?bbox=' + box + '&amp;layer=mapnik&amp;marker=' + p.lat + '%2C' + p.lng + '"></iframe>' : '<div class="nomap">No location. Their phone didn\'t share it.</div>') + '</div>' +
+    (p ? '<p class="small"><a target="_blank" rel="noopener" href="https://www.google.com/maps?q=' + p.lat + ',' + p.lng + '">Open in Google Maps</a> <span class="mute">Accurate to ' + p.accuracy + ' m</span></p>' : '') + '</figure>';
 }
 function person(s) {
   const cur = s.tasks[s.tasks.length - 1];
   const late = s.status === 'needs_finish';
   return '<details class="person" data-id="' + s.id + '"><summary><img class="face" src="/api/photo/' + s.in_photo + '" alt=""><div><strong>' + esc(s.name) + '</strong><span>' + (only ? '' : esc(teamName(s.team)) + ' · ') +
-    (late ? 'Clocked in ' + dayName(s.started) + ', ' + clockTime(s.started) : clockTime(s.started) + (s.ended ? ' to ' + clockTime(s.ended) : '')) + '</span>' + (s.in_place ? '' : '<span class="missing">No location</span>') + '</div>' +
+    (late ? 'Clocked in ' + dayName(s.started) + ', ' + clockTime(s.started) : clockTime(s.started) + (s.ended ? ' to ' + clockTime(s.ended) : '')) + '</span>' + '<span class="see">' + (s.in_place ? 'Photo and location' : 'Photo, no location') + '</span></div>' +
     '<div class="what"><strong>' + esc(s.status === 'done' ? s.tasks.length + (s.tasks.length === 1 ? ' task' : ' tasks') : taskTitle(cur)) + '</strong><span>' + esc(s.status === 'done' ? s.tasks.map(taskTitle).join(', ') : taskSub(cur) + (late ? '' : ' · ' + hm(nowMs() - new Date(cur.started)))) + '</span></div>' +
     '<div class="hrs"><strong>' + (late ? '–' : hm(workedMs(s))) + '</strong></div></summary>' +
-    '<div class="more">' + (late ? '' : dayBar(s)) + taskList(s, editButtons) + '<div class="where">' + place(s.in_place, s.started, 'In', s.in_photo) + (s.ended && !s.fixed_by ? place(s.out_place, s.ended, 'Out', s.out_photo) : '') + '</div>' +
+    '<div class="more"><div class="where">' + place(s.in_place, s.started, 'Clocked in', s.in_photo) + (s.ended && !s.fixed_by ? place(s.out_place, s.ended, 'Clocked out', s.out_photo) : '') + '</div>' + (late ? '' : dayBar(s)) + taskList(s, editButtons) +
     (s.fixed_by ? '<p class="mute">Finish time set by ' + esc(s.fixed_by) + ': ' + esc(s.fixed_reason) + '</p>' : '') + '</div></details>' +
     (late ? '<form class="fix person" data-fix="' + s.id + '"><label>Finished at<input class="field" type="time" name="time" required></label><label class="why">Why<input class="field" name="reason" maxlength="400" placeholder="e.g. Phone was flat" required></label><button class="btn">Set finish time</button><p class="note err" hidden style="width:100%"></p></form>' : '');
 }
@@ -80,6 +84,7 @@ async function team() {
     '<div class="types" role="group" aria-label="Team">' + [{ id: '', name: 'Everyone' }].concat(TEAMS).map(function (t) { return '<button data-team="' + t.id + '" aria-pressed="' + (t.id === only) + '">' + esc(t.name) + '</button>'; }).join('') + '</div>' +
     box('Needs a finish time', r.unfinished) + (r.is_today ? box('On the clock', r.on, 'No one is clocked in right now.') : '') + box('Finished', r.done, r.is_today ? '' : 'No shifts that day.') +
     (r.not_in.length ? '<section class="panel"><h2>Not clocked in' + (r.is_today ? ' today' : '') + ' (' + r.not_in.length + ')</h2><p class="empty">' + r.not_in.map(function (p) { return esc(p.name); }).join(', ') + '</p></section>' : '');
+  document.querySelectorAll('details.person').forEach(function (d) { d.ontoggle = function () { if (d.open) d.querySelectorAll('iframe[data-src]').forEach(function (f) { f.src = f.dataset.src; f.removeAttribute('data-src'); }); }; });
   open.forEach(function (id) { const d = document.querySelector('details[data-id="' + id + '"]'); if (d) d.open = true; });
   wireTasks();
   document.querySelectorAll('[data-team]').forEach(function (b) { b.onclick = function () { only = b.dataset.team; draw(); }; });
@@ -202,5 +207,5 @@ const needTypes = async function () { if (!Object.keys(TYPE_NAMES).length) { try
 $('tabJobs').onclick = async function () { await needTypes(); editing = false; tab = 'jobs'; draw(); };
 $('tabBudget').onclick = async function () { await needTypes(); editing = false; tab = 'budget'; draw(); };
 // Keeps itself up to date, unless someone is typing a finish time.
-timer = setInterval(function () { if (!document.hidden && !editing && tab !== 'jobs' && !Array.prototype.some.call(document.querySelectorAll('form input'), function (i) { return i.value || i === document.activeElement; })) draw(); }, 30000);
+timer = setInterval(function () { if (!document.hidden && !editing && !document.querySelector('details.person[open]') && tab !== 'jobs' && !Array.prototype.some.call(document.querySelectorAll('form input'), function (i) { return i.value || i === document.activeElement; })) draw(); }, 30000);
 draw();
