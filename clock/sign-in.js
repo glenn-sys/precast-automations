@@ -55,11 +55,11 @@ async function signIn(personId, pin) {
 async function whoIs(cookieHeader) {
   const m = /(?:^|;\s*)clock=(\d+)\.(\d+)\.([0-9a-f]{64})/.exec(cookieHeader || '');
   if (!m || Number(m[2]) < Date.now()) return null;
-  const p = (await query('SELECT id, name, role, work_type, pin_hash FROM people WHERE id = @id AND active = 1', { id: Number(m[1]) }))[0];
+  const p = (await query('SELECT id, name, role, team, work_type, pin_hash FROM people WHERE id = @id AND active = 1', { id: Number(m[1]) }))[0];
   if (!p) return null;
   const good = await sign(p, m[2]);
   if (!crypto.timingSafeEqual(Buffer.from(good), Buffer.from(m[3]))) return null;
-  return { id: p.id, name: p.name, role: p.role, work_type: p.work_type };
+  return { id: p.id, name: p.name, role: p.role, team: p.team, work_type: p.work_type };
 }
 
 module.exports = { hashPin, signIn, whoIs };

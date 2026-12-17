@@ -12,7 +12,7 @@
 // so when a panel moves, that row can turn into a different panel. production_item_id is only a pointer.
 const STEPS = [
   ['people', "CREATE TABLE people (id INT IDENTITY(1,1) PRIMARY KEY, name NVARCHAR(100) NOT NULL, role NVARCHAR(20) NOT NULL DEFAULT 'worker'," +
-    ' work_type NVARCHAR(10) NULL, payroll_id NVARCHAR(50) NULL, pin_hash NVARCHAR(200) NULL, active BIT NOT NULL DEFAULT 1, created_at DATETIME2 NOT NULL)'],
+    ' team NVARCHAR(10) NULL, work_type NVARCHAR(10) NULL, payroll_id NVARCHAR(50) NULL, pin_hash NVARCHAR(200) NULL, active BIT NOT NULL DEFAULT 1, created_at DATETIME2 NOT NULL)'],
   ['clock_photos', 'CREATE TABLE clock_photos (id INT IDENTITY(1,1) PRIMARY KEY, person_id INT NOT NULL REFERENCES people(id), taken_at DATETIME2 NOT NULL, data VARBINARY(MAX) NOT NULL)'],
   ['shifts', 'CREATE TABLE shifts (id INT IDENTITY(1,1) PRIMARY KEY, person_id INT NOT NULL REFERENCES people(id), status NVARCHAR(20) NOT NULL,' +
     ' started_at DATETIME2 NOT NULL, ended_at DATETIME2 NULL, in_photo_id INT NULL, out_photo_id INT NULL,' +

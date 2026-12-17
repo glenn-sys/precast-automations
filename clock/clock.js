@@ -9,9 +9,19 @@ const WORK_TYPES = [
   { id: 'FIX', name: 'Steel fixing', column: 'fix_hrs' },
   { id: 'CHIP', name: 'Chippy', column: 'chip_hrs' },
   { id: 'PRO', name: 'Production', column: 'pro_hrs' },
+  { id: 'POUR', name: 'Pouring', column: null }, // the Production Board has no hours column for pouring
   { id: 'FIN', name: 'Finishing', column: 'fin_hrs' },
   { id: 'YARD', name: 'Yard', column: 'yard_hrs' },
   { id: 'OTHER', name: 'Other', column: null }
+];
+// The teams people belong to (Glenn, 17 Dec). Reo does two types of work. Finishing is here because the Production Board has hours for it.
+const TEAMS = [
+  { id: 'YARD', name: 'Yard', work: ['YARD'] },
+  { id: 'REO', name: 'Reo', work: ['FIX', 'C&B'] },
+  { id: 'PRO', name: 'Production', work: ['PRO'] },
+  { id: 'POUR', name: 'Pouring', work: ['POUR'] },
+  { id: 'CHIP', name: 'Chippy', work: ['CHIP'] },
+  { id: 'FIN', name: 'Finishing', work: ['FIN'] }
 ];
 const FORGOT_HOURS = 16; // still clocked in after this long = forgot to clock out
 
@@ -101,7 +111,9 @@ async function findWork(personId, workType, typed) {
     const hit = items.filter(function (x) { return same(x.ref, t.ref) && same(x.job, t.job) && x.cast >= nz.addDays(today, -14); })[0];
     if (hit && !has(hit.id) && list.length < 12) list.push(panelOut(hit, 'You worked on this'));
   });
-  items.filter(function (x) { return x.cast >= today && x.hours[workType] > 0; }).slice(0, 40).forEach(function (x) { if (!has(x.id) && list.length < 25) list.push(panelOut(x)); });
+  // Pouring happens on the cast day itself, so pourers see today's panels first.
+  items.filter(function (x) { return x.cast >= today && (workType === 'POUR' || x.hours[workType] > 0); }).slice(0, 40)
+    .forEach(function (x) { if (!has(x.id) && list.length < 25) list.push(panelOut(x, workType === 'POUR' && x.cast === today ? 'Pouring today' : '')); });
   return { panels: list, jobs: [], more: 0 };
 }
 
@@ -229,13 +241,13 @@ async function shiftsWhere(where, params) {
   return s.map(function (x) { return shiftOut(x, e); });
 }
 
-async function getNames() { return query('SELECT id, name FROM people WHERE active = 1 ORDER BY name'); }
+async function getNames() { return query('SELECT id, name, team FROM people WHERE active = 1 ORDER BY name'); }
 
 async function getMe(person) {
   const from = nz.at(nz.day(now()));
   const list = await shiftsWhere("s.person_id = @p AND (s.started_at >= @from OR s.status IN ('open', 'needs_finish'))", { p: person.id, from: from });
   return {
-    now: clockNow.now(), person: { id: person.id, name: person.name, role: person.role, work_type: person.work_type },
+    now: clockNow.now(), person: { id: person.id, name: person.name, role: person.role, team: person.team, work_type: person.work_type },
     shift: list.filter(function (s) { return s.status === 'open'; })[0] || null,
     today: list.filter(function (s) { return s.status === 'done'; }),
     unfinished: list.filter(function (s) { return s.status === 'needs_finish'; })
@@ -252,16 +264,16 @@ async function getCrew(day) {
   const today = nz.day(now());
   const d = nz.isDay(day) ? day : today;
   const list = await shiftsWhere("(s.started_at >= @a AND s.started_at < @b) OR s.status IN ('open', 'needs_finish')", { a: nz.at(d), b: nz.at(nz.addDays(d, 1)) });
-  const people = await query('SELECT id, name, work_type FROM people WHERE active = 1 ORDER BY name');
+  const people = await query('SELECT id, name, team FROM people WHERE active = 1 ORDER BY name');
   const names = {};
-  (await query('SELECT id, name FROM people')).forEach(function (p) { names[p.id] = p.name; });
-  list.forEach(function (s) { s.name = names[s.person_id]; });
+  (await query('SELECT id, name, team FROM people')).forEach(function (p) { names[p.id] = p; });
+  list.forEach(function (s) { s.name = names[s.person_id].name; s.team = names[s.person_id].team; });
   return {
     now: clockNow.now(), day: d, is_today: d === today,
     on: d === today ? list.filter(function (s) { return s.status === 'open'; }) : [],
     unfinished: list.filter(function (s) { return s.status === 'needs_finish'; }),
     done: list.filter(function (s) { return s.status === 'done' && s.day === d; }),
-    not_in: people.filter(function (p) { return !list.some(function (s) { return s.person_id === p.id && s.day === d; }); }).map(function (p) { return p.name; })
+    not_in: people.filter(function (p) { return !list.some(function (s) { return s.person_id === p.id && s.day === d; }); }).map(function (p) { return { name: p.name, team: p.team }; })
   };
 }
 
@@ -323,4 +335,4 @@ async function getPhoto(person, id) {
   return r && (person.role === 'supervisor' || r.person_id === person.id) ? r.data : null;
 }
 
-module.exports = { WORK_TYPES, Refused, clockNow, forgetBoard, getNames, getMe, findWork, clockIn, switchTask, clockOut, myWeek, getCrew, setFinish, hoursByJob, getPhoto };
+module.exports = { WORK_TYPES, TEAMS, Refused, clockNow, forgetBoard, getNames, getMe, findWork, clockIn, switchTask, clockOut, myWeek, getCrew, setFinish, hoursByJob, getPhoto };

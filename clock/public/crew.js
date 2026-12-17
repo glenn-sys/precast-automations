@@ -2,6 +2,7 @@
 let tab = 'team';
 let day = '';
 let from = '';
+let only = null; // which team to show: starts on the supervisor's own, '' = everyone
 let timer = null;
 
 function place(p, t, what, photo) {
@@ -12,7 +13,7 @@ function person(s) {
   const cur = s.tasks[s.tasks.length - 1];
   const late = s.status === 'needs_finish';
   const end = s.ended ? new Date(s.ended) : nowMs();
-  return '<details class="person" data-id="' + s.id + '"><summary><img class="face" src="/api/photo/' + s.in_photo + '" alt=""><div><strong>' + esc(s.name) + '</strong><span>' +
+  return '<details class="person" data-id="' + s.id + '"><summary><img class="face" src="/api/photo/' + s.in_photo + '" alt=""><div><strong>' + esc(s.name) + '</strong><span>' + (only ? '' : esc(teamName(s.team)) + ' · ') +
     (late ? 'Clocked in ' + dayName(s.started) + ', ' + clockTime(s.started) : clockTime(s.started) + (s.ended ? ' to ' + clockTime(s.ended) : '')) + '</span>' + (s.in_place ? '' : '<span class="missing">No location</span>') + '</div>' +
     '<div class="what"><strong>' + esc(s.status === 'done' ? s.tasks.length + (s.tasks.length === 1 ? ' task' : ' tasks') : taskTitle(cur)) + '</strong><span>' + esc(s.status === 'done' ? s.tasks.map(taskTitle).join(', ') : taskSub(cur) + (late ? '' : ' · ' + hm(nowMs() - new Date(cur.started)))) + '</span></div>' +
     '<div class="hrs"><strong>' + (late ? '–' : hm(end - new Date(s.started))) + '</strong></div></summary>' +
@@ -22,14 +23,19 @@ function person(s) {
 }
 async function team() {
   const r = await api('/api/crew' + (day ? '?day=' + day : ''));
-  setNow(r.now); setTypes(r.work_types); day = r.day;
+  setNow(r.now); setTypes(r.work_types); TEAMS = r.teams; day = r.day;
+  if (only === null) only = r.my_team || '';
+  const inTeam = function (x) { return !only || x.team === only; };
+  ['on', 'unfinished', 'done', 'not_in'].forEach(function (k) { r[k] = r[k].filter(inTeam); });
   if (tab !== 'team') return;
   const open = Array.prototype.map.call(document.querySelectorAll('details[open]'), function (d) { return d.dataset.id; });
   const box = function (title, list, none) { return list.length || none ? '<section class="panel"><h2>' + title + (list.length ? ' (' + list.length + ')' : '') + '</h2>' + (list.map(person).join('') || '<p class="empty">' + none + '</p>') + '</section>' : ''; };
   $('main').innerHTML = '<div class="row"><h1>' + (r.is_today ? 'Today, ' : '') + esc(castDay(day)) + '</h1><button class="step" id="prev" aria-label="Day before">‹</button><button class="step" id="next" aria-label="Day after"' + (r.is_today ? ' disabled' : '') + '>›</button></div>' +
+    '<div class="types" role="group" aria-label="Team">' + [{ id: '', name: 'Everyone' }].concat(TEAMS).map(function (t) { return '<button data-team="' + t.id + '" aria-pressed="' + (t.id === only) + '">' + esc(t.name) + '</button>'; }).join('') + '</div>' +
     box('Needs a finish time', r.unfinished) + (r.is_today ? box('On the clock', r.on, 'No one is clocked in right now.') : '') + box('Finished', r.done, r.is_today ? '' : 'No shifts that day.') +
-    (r.not_in.length ? '<section class="panel"><h2>Not clocked in' + (r.is_today ? ' today' : '') + ' (' + r.not_in.length + ')</h2><p class="empty">' + r.not_in.map(esc).join(', ') + '</p></section>' : '');
+    (r.not_in.length ? '<section class="panel"><h2>Not clocked in' + (r.is_today ? ' today' : '') + ' (' + r.not_in.length + ')</h2><p class="empty">' + r.not_in.map(function (p) { return esc(p.name); }).join(', ') + '</p></section>' : '');
   open.forEach(function (id) { const d = document.querySelector('details[data-id="' + id + '"]'); if (d) d.open = true; });
+  document.querySelectorAll('[data-team]').forEach(function (b) { b.onclick = function () { only = b.dataset.team; draw(); }; });
   $('prev').onclick = function () { day = isoPlus(day, -1); draw(); };
   $('next').onclick = function () { day = isoPlus(day, 1); draw(); };
   document.querySelectorAll('form[data-fix]').forEach(function (f) {

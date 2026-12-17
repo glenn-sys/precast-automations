@@ -16,7 +16,8 @@ Photo, GPS, works on a phone, clock in and out, job numbers to log hours against
 - Same database as the Reo Planner. Its own app in `clock/`, so working on it can't break the live Reo Planner.
 - `people` is meant to be the one staff list for every part of the system.
 - Tasks are picked from the Production Board's panels (`production_items`). Steel fixers and cut & bend see what the Reo Planner has for that day first.
-- Work types are the Production Board's own hour columns (C&B, FIX, CHIP, PRO, FIN, YARD), plus Other, so actual hours can sit beside each panel's budget.
+- **Teams (Glenn, 17 Dec):** Yard, Reo (steel fixing and cut & bend), Production, Pouring, Chippy. Finishing is kept as a sixth because the Production Board has hours for it; to confirm. Staff see their own team's work first, with "Helping another team?" for the rest. Supervisors start on their own team.
+- Work types are the Production Board's own hour columns (C&B, FIX, CHIP, PRO, FIN, YARD), plus Pouring (no hours column on the board, so no budget to compare with yet) and Other, so actual hours can sit beside each panel's budget.
 - It only reads the Production Board copy and the Reo Planner's tables. It never writes to them or to a workbook.
 
 ## Rules in the code
@@ -30,8 +31,8 @@ Photo, GPS, works on a phone, clock in and out, job numbers to log hours against
 - Every change goes to `audit_log`.
 
 ## Testing
-- `npm install` isn't needed: `node test/clock/clock-test.js` (61 checks) and `node test/clock/preview.js` (try it at localhost:8099). Needs Node 22.5 or newer.
-- Made-up staff are added only to a database whose name ends in `-test`: PIN 1111, or 2222 for Sam Supervisor.
+- `npm install` isn't needed: `node test/clock/clock-test.js` (64 checks) and `node test/clock/preview.js` (try it at localhost:8099). Needs Node 22.5 or newer.
+- Test staff are added only to a database whose name ends in `-test`: 24 people, 4 a team. Names come from the Reo Planner's staff list in that database, dealt out across the teams, topped up with made-up "Demo" names if it's short. **Never write real names in this repo.** PIN 1111, or 2222 for the one supervisor in each team.
 - The stand-in isn't Azure SQL. **The first run on `reo-demo-test` is still to be checked**, and so is a real iPhone and Android camera.
 
 ## Not decided or not built

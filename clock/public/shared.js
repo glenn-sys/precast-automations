@@ -15,6 +15,8 @@ function nowMs() { return Date.now() + skew; }
 
 let TYPE_NAMES = {};
 function setTypes(list) { list.forEach(function (w) { TYPE_NAMES[w.id] = w.name; }); }
+let TEAMS = [];
+function teamName(id) { const t = TEAMS.filter(function (x) { return x.id === id; })[0]; return t ? t.name : ''; }
 function taskTitle(t) { return t.ref || (t.job ? 'Job ' + t.job : t.note); }
 function taskSub(t) { return [TYPE_NAMES[t.work_type] || t.work_type, t.ref ? 'Job ' + t.job : t.job ? 'Whole job' : '', t.ref && t.note ? t.note : ''].filter(Boolean).join(' · '); }
 

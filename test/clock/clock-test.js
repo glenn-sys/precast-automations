@@ -13,11 +13,13 @@ const set = function (day, time) { t = nz.at(day, time); };
 const PHOTO = 'data:image/jpeg;base64,' + Buffer.concat([Buffer.from([0xFF, 0xD8, 0xFF]), Buffer.alloc(300, 1)]).toString('base64');
 const GPS = { lat: -36.7891234, lng: 174.6123456, accuracy: 12.4 };
 const MIN = 60000;
+// As if typed on the Reo board: Sam most days, one name twice in different capitals, one that isn't a name
+const CREW = ['Yara', 'Yara', 'Yara', 'Yara', 'Sam', 'Sam', 'Sam', 'Pia', 'Pia', 'pia ', 'Olly', 'Olly', 'Chas', 'Chas', 'Fay', 'Fay', 'Finn', 'Aroha', 'Dani', 'Ben', 'Caleb', 'Eli', '2'];
 
 (async function () {
   seed([{ cast: '2026-12-18', job: '9001', ref: 'AA1', fix: 10, chip: 4 }, { cast: '2026-12-19', job: '9001', ref: 'AA2', fix: 6 }, { cast: '2026-12-21', job: '9002', ref: 'AA1', fix: 3 },
     { cast: '2026-12-16', job: '9002', ref: 'OLD1', fin: 2 }, { cast: '2026-12-22', job: '9003', ref: 'CB7', cb: 5 }],
-  [{ day: '2026-12-17', team: 2, ref: 'AA2' }, { day: '2026-12-17', team: 9, ref: 'CB7' }, { day: '2026-12-18', team: 1, ref: 'AA1' }]);
+  [{ day: '2026-12-17', team: 2, ref: 'AA2' }, { day: '2026-12-17', team: 9, ref: 'CB7' }, { day: '2026-12-18', team: 1, ref: 'AA1' }], CREW);
   await new Promise(function (r) { server.listen(0, r); });
   const base = 'http://127.0.0.1:' + server.address().port;
   const call = async function (who, path, body, headers) {
@@ -30,7 +32,10 @@ const MIN = 60000;
   const signIn = async function (n, pin) { return (await call('', '/api/sign-in', { person_id: idOf(n), pin: pin })).cookie; };
 
   // signing in
-  check('names list has no PINs or roles', names.length === 7 && Object.keys(names[0]).sort().join() === 'id,name', names[0]);
+  check('names list has no PINs or roles', names.length === 24 && Object.keys(names[0]).sort().join() === 'id,name,team', names[0]);
+  const staff = db.prepare('SELECT name, team, role FROM people').all();
+  check('names come from the Reo Planner first, topped up with made-up ones', CREW.slice(0, 22).every(function (n) { return staff.some(function (p) { return p.name.toLowerCase() === n.trim().toLowerCase(); }); }) && staff.filter(function (p) { return p.name.toLowerCase() === 'pia'; }).length === 1 && !staff.some(function (p) { return p.name === '2'; }), staff);
+  check('four people in each of the six teams, one a supervisor', clock.TEAMS.every(function (t) { const m = staff.filter(function (p) { return p.team === t.id; }); return m.length === 4 && m.filter(function (p) { return p.role === 'supervisor'; }).length === 1; }));
   check('PINs are not stored readable', !db.prepare('SELECT pin_hash FROM people').all().some(function (p) { return /^(1111|2222)$/.test(p.pin_hash); }));
   check('wrong PIN refused', (await call('', '/api/sign-in', { person_id: idOf('Ben'), pin: '9999' })).code === 401);
   for (let i = 0; i < 4; i++) await call('', '/api/sign-in', { person_id: idOf('Ben'), pin: '9999' });
@@ -38,13 +43,17 @@ const MIN = 60000;
   const aroha = await signIn('Aroha', '1111'); const caleb = await signIn('Caleb', '1111'); const sam = await signIn('Sam', '2222');
   check('not signed in is refused', (await call('', '/api/me')).code === 401);
   check('a made-up cookie is refused', (await call(aroha.replace(/=\d+\./, '=' + idOf('Sam') + '.'), '/api/me')).code === 401);
-  check('me', (await call(aroha, '/api/me')).d.person.name === 'Aroha Demo');
+  check('me', (await call(aroha, '/api/me')).d.person.name === 'Aroha');
 
   // finding work
   let w = (await call(aroha, '/api/work?type=FIX&q=')).d;
   check('Reo Planner panel for today comes first', w.panels[0].ref === 'AA2' && w.panels[0].why === 'Planned today, Team 2', w.panels);
   check('cut & bend plan not shown to fixers', !w.panels.some(function (p) { return p.ref === 'CB7'; }));
   check('cut & bend sees its own plan', (await call(aroha, '/api/work?type=' + encodeURIComponent('C&B') + '&q=')).d.panels[0].why === 'Planned today, C&B');
+  clock.clockNow.now = function () { return nz.at('2026-12-18', '07:00'); };
+  w = (await call(aroha, '/api/work?type=POUR&q=')).d;
+  check('pourers see what is cast today first', w.panels[0].ref === 'AA1' && w.panels[0].why === 'Pouring today', w.panels);
+  clock.clockNow.now = function () { return new Date(t); };
   w = (await call(aroha, '/api/work?type=FIX&q=aa1')).d;
   check('same panel number on two jobs shows both, soonest first', w.panels.length === 2 && w.panels[0].job === '9001' && w.panels[1].job === '9002', w.panels);
   w = (await call(aroha, '/api/work?type=FIX&q=9001')).d;
@@ -90,8 +99,8 @@ const MIN = 60000;
   // the supervisor's view
   check('workers cannot see the team page', (await call(aroha, '/api/crew')).code === 403 && (await call(aroha, '/api/hours')).code === 403);
   let c = (await call(sam, '/api/crew')).d;
-  check('two people on, five not in', c.on.length === 2 && c.not_in.length === 5, c.not_in);
-  check('no location shows as none, and still clocks in', c.on[1].name === 'Caleb Demo' && c.on[1].in_place === null);
+  check('two people on, the rest not in, each with a team', c.on.length === 2 && c.not_in.length === 22 && c.on[0].team && c.not_in[0].team, c.not_in);
+  check('no location shows as none, and still clocks in', c.on[1].name === 'Caleb' && c.on[1].in_place === null);
   check('supervisor can see a photo', (await call(sam, '/api/photo/' + c.on[0].in_photo)).code === 200);
   check('a worker cannot see someone else\'s', (await call(caleb, '/api/photo/' + c.on[0].in_photo)).code === 404);
   check('a shift still going can\'t be finished for them', (await call(sam, '/api/shifts/' + c.on[0].id + '/finish', { time: '10:00', reason: 'x' })).code === 409);
@@ -131,7 +140,7 @@ const MIN = 60000;
   h = (await call(sam, '/api/hours?from=2026-12-14')).d;
   check('now it counts', h.waiting === 0 && row('9001', 'AA1', 'CHIP').ms === 260 * MIN, h.rows);
   const wk = (await call(caleb, '/api/my-week')).d;
-  check('the person sees who set it and why', wk.shifts[0].fixed_by === 'Sam Supervisor' && wk.shifts[0].fixed_reason === 'Phone flat');
+  check('the person sees who set it and why', wk.shifts[0].fixed_by === 'Sam' && wk.shifts[0].fixed_reason === 'Phone flat');
   check('every change is logged', db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE table_name IN ('shifts','time_entries')").get().n === 11, db.prepare('SELECT who, after_json FROM audit_log').all());
 
   // night shift, daylight saving

@@ -19,6 +19,7 @@ async function start() {
   try {
     const n = await api('/api/names');
     isTest = n.test;
+    TEAMS = n.teams;
     try { home(await api('/api/me')); } catch (e) { if (e.code === 401) names(n.names); else throw e; }
   } catch (e) {
     header();
@@ -32,8 +33,11 @@ function names(list) {
   header();
   show('<div class="screen"><h1>Who are you?</h1>' + (list.length > 10 ? '<input class="field" id="find" placeholder="Find your name" aria-label="Find your name" autocomplete="off">' : '') + '<ul class="names" id="names"></ul></div>');
   const draw = function (q) {
-    $('names').innerHTML = list.filter(function (p) { return p.name.toLowerCase().indexOf(q) >= 0; })
-      .map(function (p) { return '<li><button data-id="' + p.id + '">' + esc(p.name) + '</button></li>'; }).join('') || '<li class="mute">No one by that name. Ask your supervisor to add you.</li>';
+    const hits = list.filter(function (p) { return p.name.toLowerCase().indexOf(q) >= 0; });
+    $('names').innerHTML = TEAMS.concat([{ id: null, name: 'No team' }]).map(function (t) {
+      const mine = hits.filter(function (p) { return (teamName(p.team) ? p.team : null) === t.id; });
+      return mine.length ? '<li><h2>' + esc(t.name) + '</h2></li>' + mine.map(function (p) { return '<li><button data-id="' + p.id + '">' + esc(p.name) + '</button></li>'; }).join('') : '';
+    }).join('') || '<li class="mute">No one by that name. Ask your supervisor to add you.</li>';
     $('names').querySelectorAll('button').forEach(function (b) { b.onclick = function () { pin(list.filter(function (p) { return p.id === Number(b.dataset.id); })[0], list); }; });
   };
   draw('');
@@ -112,9 +116,13 @@ function pick(title, type, then) {
   let timer = null;
   let turn = 0;
   let found = [];
+  // Their own team's work first; the rest is one tap away for when they help out elsewhere.
+  const team = TEAMS.filter(function (t) { return t.id === me.person.team; })[0];
+  const mineFirst = team ? team.work.concat([type, 'OTHER']) : Object.keys(TYPE_NAMES);
   header();
   show('<div class="screen"><button class="back" id="back">‹ Back</button><h1>' + esc(title) + '</h1><div class="types" role="group" aria-label="Type of work">' +
-    Object.keys(TYPE_NAMES).map(function (k) { return '<button data-t="' + esc(k) + '">' + esc(TYPE_NAMES[k]) + '</button>'; }).join('') + '</div>' +
+    Object.keys(TYPE_NAMES).map(function (k) { return '<button data-t="' + esc(k) + '"' + (mineFirst.indexOf(k) < 0 ? ' hidden' : '') + '>' + esc(TYPE_NAMES[k]) + '</button>'; }).join('') + '</div>' +
+    '<button class="linkish" id="allTypes" style="margin:-12px 0 -8px">Helping another team?</button>' +
     '<input class="field" id="q" placeholder="Panel or job number" aria-label="Panel or job number" autocomplete="off" autocapitalize="characters" enterkeyhint="search">' +
     '<p id="msg" class="note err" hidden></p><ul class="picks" id="picks"></ul><div class="stack" id="other" hidden><h2>Not on a panel or job?</h2><input class="field" id="note" maxlength="200" placeholder="e.g. Cleaning the yard" aria-label="Say what you\'re doing"><button class="big line" id="useNote">Use this</button></div></div>');
   const oops = function (e) { if (!$('msg')) return; $('msg').textContent = e.message; $('msg').hidden = false; window.scrollTo(0, 0); };
@@ -142,6 +150,8 @@ function pick(title, type, then) {
     $('other').hidden = false;
   };
   on('back', refresh);
+  if (!team) $('allTypes').hidden = true;
+  on('allTypes', function () { document.querySelectorAll('.types button').forEach(function (b) { b.hidden = false; }); $('allTypes').hidden = true; });
   document.querySelectorAll('.types button').forEach(function (b) { b.onclick = function () { type = b.dataset.t; draw(); }; });
   $('q').oninput = function () { clearTimeout(timer); timer = setTimeout(draw, 200); };
   on('useNote', function () { choose({ kind: 'other', note: $('note').value }); });

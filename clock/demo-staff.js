@@ -1,18 +1,32 @@
-// Made-up staff, so the clock can be tried out. Only ever added to the test database, and only when it has no staff yet.
+// Test staff, so the clock can be tried out. Only ever added to the test database, and only when it has no staff yet.
+// Names come from the Reo Planner's own staff list in that database and are dealt out across the teams (Glenn, 17 Dec),
+// so which team someone lands in means nothing. No real names are written in this code: the repo is public.
 const { query, IS_TEST_DB } = require('./db');
 const { hashPin } = require('./sign-in');
+const { TEAMS } = require('./clock');
 
-const STAFF = [ // everyone's PIN is 1111, and the supervisor's is 2222
-  ['Aroha Demo', 'worker', 'FIX'], ['Ben Demo', 'worker', 'FIX'], ['Caleb Demo', 'worker', 'CHIP'], ['Dani Demo', 'worker', 'PRO'],
-  ['Eli Demo', 'worker', 'FIN'], ['Finn Demo', 'worker', 'YARD'], ['Sam Supervisor', 'supervisor', 'FIX']
-];
+const PER_TEAM = 4; // the first in each team is its supervisor: PIN 2222. Everyone else: 1111
+const SPARE = ['Aroha', 'Ben', 'Caleb', 'Dani', 'Eli', 'Finn', 'Grace', 'Hemi', 'Isla', 'Jack', 'Kiri', 'Leo', 'Mia', 'Nikau', 'Olive', 'Pita', 'Quinn', 'Ruby', 'Sam', 'Tane', 'Uma', 'Vic', 'Wiremu', 'Zoe']
+  .map(function (n) { return n + ' Demo'; }); // made up, for when the Reo Planner's list is short
+
+async function reoNames() {
+  if (!(await query("SELECT OBJECT_ID('dbo.reo_crew_members', 'U') AS id"))[0].id) return [];
+  const rows = await query('SELECT name, COUNT(*) AS n FROM reo_crew_members GROUP BY name ORDER BY COUNT(*) DESC, name');
+  const seen = {};
+  return rows.map(function (r) { return String(r.name || '').trim().replace(/\s+/g, ' '); })
+    .filter(function (n) { const k = n.toUpperCase(); if (!/^[^\d]{2,}$/.test(n) || seen[k]) return false; seen[k] = 1; return true; });
+}
 
 async function addDemoStaff() {
   if (!IS_TEST_DB || (await query('SELECT COUNT(*) AS n FROM people'))[0].n > 0) return 0;
-  for (const s of STAFF) {
-    await query('INSERT INTO people (name, role, work_type, pin_hash, active, created_at) VALUES (@n, @r, @w, @h, 1, @at)',
-      { n: s[0], r: s[1], w: s[2], h: hashPin(s[1] === 'supervisor' ? '2222' : '1111'), at: new Date() });
+  const names = (await reoNames()).concat(SPARE).slice(0, TEAMS.length * PER_TEAM);
+  for (let i = 0; i < names.length; i++) {
+    const team = TEAMS[i % TEAMS.length];
+    const turn = Math.floor(i / TEAMS.length);
+    const role = turn === 0 ? 'supervisor' : 'worker';
+    await query('INSERT INTO people (name, role, team, work_type, pin_hash, active, created_at) VALUES (@n, @r, @t, @w, @h, 1, @at)',
+      { n: names[i], r: role, t: team.id, w: team.work[turn % team.work.length], h: hashPin(role === 'supervisor' ? '2222' : '1111'), at: new Date() });
   }
-  return STAFF.length;
+  return names.length;
 }
 module.exports = { addDemoStaff };

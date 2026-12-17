@@ -10,6 +10,7 @@ db.exec('PRAGMA foreign_keys = ON');
 db.exec('CREATE TABLE app_settings (name TEXT PRIMARY KEY, value TEXT);' +
   'CREATE TABLE audit_log (id INTEGER PRIMARY KEY, who TEXT NOT NULL, at TEXT, table_name TEXT NOT NULL, record_id TEXT NOT NULL, before_json TEXT, after_json TEXT);' +
   'CREATE TABLE production_items (id INTEGER PRIMARY KEY, cast_date TEXT, bed_row INT, job_number TEXT, ref TEXT, cb_hrs REAL, fix_hrs REAL, chip_hrs REAL, pro_hrs REAL, fin_hrs REAL, yard_hrs REAL, removed INT DEFAULT 0);' +
+  'CREATE TABLE reo_crew_members (id INTEGER PRIMARY KEY, name TEXT);' +
   'CREATE TABLE reo_teams (id INTEGER PRIMARY KEY, name TEXT);' +
   'CREATE TABLE reo_plan_entries (id INTEGER PRIMARY KEY, work_date TEXT, team_id INT, ref TEXT);');
 
@@ -65,7 +66,8 @@ const fake = { connect: async function () { return { request: function () { retu
 const load = Module._load;
 Module._load = function (name) { return name === 'mssql' ? fake : load.apply(this, arguments); };
 
-function seed(panels, plan) {
+function seed(panels, plan, crew) {
+  (crew || []).forEach(function (n) { db.prepare('INSERT INTO reo_crew_members (name) VALUES (?)').run(n); });
   db.exec('DELETE FROM production_items; DELETE FROM reo_plan_entries; DELETE FROM reo_teams');
   for (let i = 1; i <= 9; i++) db.prepare('INSERT INTO reo_teams VALUES (?, ?)').run(i, i === 9 ? 'C&B' : 'Team ' + i);
   panels.forEach(function (x, i) {

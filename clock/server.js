@@ -58,7 +58,7 @@ async function handle(req, res) {
   if (p.indexOf('/api/') !== 0) return send(res, 404, { error: 'Not found.' });
   await getReady();
 
-  if (get && p === '/api/names') return send(res, 200, { names: await clock.getNames(), test: IS_TEST_DB });
+  if (get && p === '/api/names') return send(res, 200, { names: await clock.getNames(), teams: clock.TEAMS, test: IS_TEST_DB });
   if (post && p === '/api/sign-in') {
     const d = await readJson(req);
     const r = await signIn.signIn(d.person_id, d.pin);
@@ -68,7 +68,7 @@ async function handle(req, res) {
 
   const me = await signIn.whoIs(req.headers.cookie);
   if (!me) return send(res, 401, { error: 'Sign in first.' });
-  if (get && p === '/api/me') return send(res, 200, Object.assign(await clock.getMe(me), { work_types: clock.WORK_TYPES.map(function (w) { return { id: w.id, name: w.name }; }) }));
+  if (get && p === '/api/me') return send(res, 200, Object.assign(await clock.getMe(me), { work_types: clock.WORK_TYPES.map(function (w) { return { id: w.id, name: w.name }; }), teams: clock.TEAMS }));
   if (get && p === '/api/work') return send(res, 200, await clock.findWork(me.id, url.searchParams.get('type'), url.searchParams.get('q')));
   if (post && p === '/api/clock-in') return send(res, 200, await clock.clockIn(me, await readJson(req)));
   if (post && p === '/api/switch') return send(res, 200, await clock.switchTask(me, await readJson(req)));
@@ -83,7 +83,7 @@ async function handle(req, res) {
   const finish = /^\/api\/shifts\/(\d+)\/finish$/.exec(p);
   if (p === '/api/crew' || p === '/api/hours' || finish) {
     if (me.role !== 'supervisor') return send(res, 403, { error: 'Only supervisors can see this page.' });
-    if (get && p === '/api/crew') return send(res, 200, Object.assign(await clock.getCrew(url.searchParams.get('day')), { work_types: clock.WORK_TYPES, me: me.name }));
+    if (get && p === '/api/crew') return send(res, 200, Object.assign(await clock.getCrew(url.searchParams.get('day')), { work_types: clock.WORK_TYPES, teams: clock.TEAMS, my_team: me.team }));
     if (get && p === '/api/hours') return send(res, 200, await clock.hoursByJob(url.searchParams.get('from'), url.searchParams.get('to')));
     if (post && finish) return send(res, 200, await clock.setFinish(me, finish[1], await readJson(req)));
   }
