@@ -1,6 +1,6 @@
 # Clock (the BioTime replacement): handover
 
-Last updated: 17 Dec 2026. Branch `clock-build`. **Not on Azure yet, not live.** It won't ship until it's completely ready (Glenn, 17 Dec).
+Last updated: 17 Dec 2026. Branch `clock-build`. **On Azure as a test app only, not live: https://precast-clock-test.azurewebsites.net/** (supervisors: `/crew`). It won't ship until it's completely ready (Glenn, 17 Dec).
 
 ## Paul's list (17 Dec)
 Photo, GPS, works on a phone, clock in and out, job numbers to log hours against, individual tracking, job scope and budget with variation work itemised apart from normal hours, Labour Tracker, supervisors assign jobs and tasks to their team in line with budget. **Clocked hours must land accurately on the actual task.** Payroll is iPayroll. GPS only at clock in and clock out. This replaces every earlier BioTime plan.
@@ -43,7 +43,17 @@ Photo, GPS, works on a phone, clock in and out, job numbers to log hours against
 ## Testing
 - `npm install` isn't needed: `node test/clock/clock-test.js` (64 checks), `node test/clock/reo-forecast-test.js` (20 checks) and `node test/clock/preview.js` (try it at localhost:8099). Needs Node 22.5 or newer.
 - Test staff are added only to a database whose name ends in `-test`: 24 people, 4 a team. Names come from the Reo Planner's staff list in that database, dealt out across the teams, topped up with made-up "Demo" names if it's short. **Never write real names in this repo.** PIN 1111, or 2222 for the one supervisor in each team.
-- The stand-in isn't Azure SQL. **The first run on `reo-demo-test` is still to be checked**, and so is a real iPhone and Android camera.
+- The stand-in isn't Azure SQL. The app itself was checked on `reo-demo-test` on 17 Dec (`scripts/clock-test-app/check.js`, 13 checks). **Still to check: a real iPhone and Android camera.**
+
+## The test app on Azure
+- Web app `precast-clock-test`, resource group `precast-demo`, on the same hosting plan as the Reo Planner (B1, they share it). `DB_NAME=reo-demo-test`. No passwords: it uses its own Azure identity.
+- The database only lets it write to its own four tables, plus add to `audit_log` and `app_settings`. It can read the rest. So it can't change the Reo Planner's data.
+- The app can't make tables itself. After a change to `clock/schema.js`, run `database.js setup` first.
+- **To update it** (Azure Cloud Shell, Bash, in Glenn's Chrome; pushes don't deploy it):
+  1. `git clone --depth 1 -b clock-build https://github.com/glenn-sys/precast-automations pa && cd pa/clock && npm install --omit=dev`
+  2. `zip -qr ~/clock.zip . && az webapp deploy -g precast-demo -n precast-clock-test --src-path ~/clock.zip --type zip`
+  3. `cd ~ && node pa/scripts/clock-test-app/check.js; node pa/scripts/clock-test-app/database.js tidy`
+- Test data (`database.js fill`, 17 Dec): 16 staff names read from the live Reo board, topped up to 24 with "Demo" names, and 24 made-up plan lines (`source = 'clock-test'`). The test copy of the Production Board is from 15 Dec and doesn't refresh.
 
 ## Not decided or not built
 - Breaks: smoko and lunch aren't taken off, so they count against whatever task is running. Ask Paul.
