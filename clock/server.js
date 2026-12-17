@@ -11,7 +11,7 @@
 //   POST /api/clock-out      { photo, gps }
 //   GET  /api/my-week?week=
 //   GET  /api/photo/:id
-//   Supervisors only: GET /api/crew?day=   POST /api/shifts/:id/finish { time, reason }   GET /api/hours?from=&to=
+//   Supervisors only: GET /api/crew?day=   POST /api/shifts/:id/finish { time, reason }   GET /api/hours?from=&to=   GET /api/reo-forecast?week=
 // Nothing here writes to a workbook, the Production Board copy or the Reo Planner's tables.
 const http = require('http');
 const fs = require('fs');
@@ -19,6 +19,7 @@ const path = require('path');
 const { IS_TEST_DB } = require('./db');
 const clock = require('./clock');
 const signIn = require('./sign-in');
+const { reoForecast } = require('./reo-forecast');
 const { addDemoStaff } = require('./demo-staff');
 
 const FILES = { '/': 'index.html', '/crew': 'crew.html', '/app.js': 'app.js', '/crew.js': 'crew.js', '/shared.js': 'shared.js', '/styles.css': 'styles.css', '/logo.png': 'logo.png',
@@ -81,10 +82,11 @@ async function handle(req, res) {
   }
 
   const finish = /^\/api\/shifts\/(\d+)\/finish$/.exec(p);
-  if (p === '/api/crew' || p === '/api/hours' || finish) {
+  if (p === '/api/crew' || p === '/api/hours' || p === '/api/reo-forecast' || finish) {
     if (me.role !== 'supervisor') return send(res, 403, { error: 'Only supervisors can see this page.' });
     if (get && p === '/api/crew') return send(res, 200, Object.assign(await clock.getCrew(url.searchParams.get('day')), { work_types: clock.WORK_TYPES, teams: clock.TEAMS, my_team: me.team }));
     if (get && p === '/api/hours') return send(res, 200, await clock.hoursByJob(url.searchParams.get('from'), url.searchParams.get('to')));
+    if (get && p === '/api/reo-forecast') return send(res, 200, await reoForecast(url.searchParams.get('week')));
     if (post && finish) return send(res, 200, await clock.setFinish(me, finish[1], await readJson(req)));
   }
   return send(res, 404, { error: 'Not found.' });

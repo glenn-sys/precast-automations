@@ -4,6 +4,7 @@ let day = '';
 let from = '';
 let only = null; // which team to show: starts on the supervisor's own, '' = everyone
 let timer = null;
+let reoWeek = '';
 
 function place(p, t, what, photo) {
   return '<figure>' + (photo ? '<img src="/api/photo/' + photo + '" alt="Photo at ' + what + '">' : '') + '<div>' + what + ' ' + clockTime(t) + '<br>' +
@@ -65,15 +66,43 @@ async function jobs() {
   $('prev').onclick = function () { from = isoPlus(from, -7); draw(); };
   $('next').onclick = function () { from = isoPlus(from, 7); draw(); };
 }
+const hrs = function (n) { return String(Math.round(n * 10) / 10); };
+async function reo() {
+  const r = await api('/api/reo-forecast' + (reoWeek ? '?week=' + reoWeek : ''));
+  if (tab !== 'reo') return;
+  reoWeek = r.from;
+  const diff = function (p) { return p.left < -0.1 ? '<strong class="over">' + hrs(-p.left) + ' over</strong>' : p.left <= 0.1 ? '<strong>On forecast</strong>' : '<strong>' + hrs(p.left) + ' left</strong>'; };
+  const meter = function (p) { return '<div class="meter' + (p.left < -0.1 ? ' is-over' : '') + '" aria-hidden="true"><i style="width:' + (p.forecast > 0 ? Math.min(100, p.clocked / p.forecast * 100) : p.clocked > 0 ? 100 : 0) + '%"></i></div>'; };
+  const notes = function (p) {
+    return [p.on_now.length ? '<span class="why">On it now: ' + p.on_now.map(esc).join(', ') + '</span>' : p.last_day ? '<span>Last worked ' + esc(castDay(p.last_day)) + '</span>' : '',
+      p.missed ? '<span class="missing">Cast day has passed and no one clocked any hours on it</span>' : '', p.waiting ? '<span class="missing">' + hrs(p.waiting) + ' hrs waiting for Paul\'s approval</span>' : '',
+      p.rework ? '<span>' + hrs(p.rework) + ' hrs of rework on the Reo board, not in the forecast</span>' : ''].join('');
+  };
+  const name = function (p) { return '<strong>' + esc(p.ref) + '</strong><span>' + (p.job ? 'Job ' + esc(p.job) : 'Not on the Production Board') + (p.work_type === 'C&B' ? ' · Cut & bend' : '') + (p.cast ? ' · Casts ' + esc(castDay(p.cast)) : '') + '</span>'; };
+  $('main').innerHTML = '<div class="row"><h1>Week of ' + esc(castDay(r.from)) + '</h1><button class="step" id="prev" aria-label="Week before">‹</button><button class="step" id="next" aria-label="Week after">›</button></div>' +
+    '<p class="sum"><strong>' + hrs(r.clocked) + '</strong> of <strong>' + hrs(r.forecast) + '</strong> forecast hours clocked' + (r.over ? ', <strong class="over">' + r.over + (r.over === 1 ? ' panel' : ' panels') + ' over</strong>' : '') + '</p>' +
+    '<section class="panel"><h2>Planned on the Reo board</h2>' + (r.panels.map(function (p) {
+      return '<div class="fc"><div>' + name(p) + '<span>Planned ' + p.planned.map(function (x) { return esc(castDay(x.day)) + ', ' + esc(x.team); }).filter(function (x, i, l) { return l.indexOf(x) === i; }).join(' and ') + '</span>' + notes(p) + '</div>' +
+        '<div class="use"><span>' + hrs(p.clocked) + ' of ' + hrs(p.forecast) + ' hrs</span>' + meter(p) + '</div><div class="diff">' + diff(p) + '</div></div>';
+    }).join('') || '<p class="empty">Nothing planned that week.</p>') + '</section>' +
+    (r.unplanned.length || r.other_hours ? '<section class="panel"><h2>Reo hours with no forecast</h2>' + r.unplanned.map(function (p) {
+      return '<div class="fc"><div>' + name(p) + (p.on_now.length ? '<span class="why">On it now: ' + p.on_now.map(esc).join(', ') + '</span>' : '') + '</div><div class="use"><span>Not on the Reo board</span></div><div class="diff"><strong>' + hrs(p.clocked_week) + ' hrs</strong></div></div>';
+    }).join('') + (r.other_hours ? '<div class="fc"><div><strong>Not on a panel</strong><span>Whole jobs and other work</span></div><div class="use"></div><div class="diff"><strong>' + hrs(r.other_hours) + ' hrs</strong></div></div>' : '') + '</section>' : '') +
+    '<p class="mute">Hours are everyone\'s added together. The Reo board shows the same forecast halved, for two people.</p>';
+  $('prev').onclick = function () { reoWeek = isoPlus(reoWeek, -7); draw(); };
+  $('next').onclick = function () { reoWeek = isoPlus(reoWeek, 7); draw(); };
+}
 async function draw() {
+  $('tabReo').setAttribute('aria-selected', String(tab === 'reo'));
   $('tabTeam').setAttribute('aria-selected', String(tab === 'team'));
   $('tabJobs').setAttribute('aria-selected', String(tab === 'jobs'));
-  try { await (tab === 'team' ? team() : jobs()); } catch (e) {
+  try { await (tab === 'team' ? team() : tab === 'reo' ? reo() : jobs()); } catch (e) {
     $('main').innerHTML = '<p class="note err">' + esc(e.message) + '</p>' + (e.code === 401 ? '<p><a href="/">Sign in on the clock first</a></p>' : '');
   }
 }
+$('tabReo').onclick = function () { tab = 'reo'; draw(); };
 $('tabTeam').onclick = function () { tab = 'team'; draw(); };
 $('tabJobs').onclick = async function () { if (!Object.keys(TYPE_NAMES).length) { try { setTypes((await api('/api/me')).work_types); } catch (e) { /* draw shows why */ } } tab = 'jobs'; draw(); };
 // Keeps itself up to date, unless someone is typing a finish time.
-timer = setInterval(function () { if (!document.hidden && tab === 'team' && !Array.prototype.some.call(document.querySelectorAll('form input'), function (i) { return i.value || i === document.activeElement; })) draw(); }, 30000);
+timer = setInterval(function () { if (!document.hidden && tab !== 'jobs' && !Array.prototype.some.call(document.querySelectorAll('form input'), function (i) { return i.value || i === document.activeElement; })) draw(); }, 30000);
 draw();

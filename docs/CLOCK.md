@@ -7,6 +7,7 @@ Photo, GPS, works on a phone, clock in and out, job numbers to log hours against
 
 ## Build order
 1. **Clock in and out, against a task: built and tested here, 17 Dec.**
+   - **Linked to the Reo board's forecast, 17 Dec** (`clock/reo-forecast.js`, "Reo forecast" tab for supervisors). See below.
 2. Job hours: normal or variation (`hours_kind` is already in the table; nothing sets it yet), and a supervisor changing a wrong task afterwards.
 3. Job scope and budgets.
 4. Supervisors assign jobs and tasks, with the budget showing.
@@ -30,8 +31,17 @@ Photo, GPS, works on a phone, clock in and out, job numbers to log hours against
 - Name and 4-digit PIN. PINs are stored scrambled. 5 wrong tries locks that name for 5 minutes.
 - Every change goes to `audit_log`.
 
+## Reo forecast
+- One line per panel planned that week: hours planned on the Reo board, hours clocked, what's left or over, who's on it now, last day worked.
+- Read only. Nothing is written to the Reo Planner, and its Board looks the same as before.
+- Compares totals: the plan stores 17 hours, the Board draws 8.5 each for two people, the clock adds up everyone's hours. 17 is the one to compare.
+- Follows the Reo Planner's own rules: one plan across weeks and teams, 28 days before to 14 days after the cast day, the next cast on or after the planned day, cut & bend apart from steel fixing. Rework bars and declined extra hours aren't forecast; pending extra hours are, and say so.
+- Flags: over forecast, cast day passed with nothing clocked, and reo hours on a panel nobody planned.
+- Clocked rework counts in a panel's hours, because the clock can't tell rework apart yet.
+- **To decide with Paul: the Board's Actual.** On 14 Dec he said Actual = BioTime labour hours. On 15 Dec he said it's when the job really finished, off the floor whiteboard, not BioTime. Don't feed clocked hours into Actual until he picks.
+
 ## Testing
-- `npm install` isn't needed: `node test/clock/clock-test.js` (64 checks) and `node test/clock/preview.js` (try it at localhost:8099). Needs Node 22.5 or newer.
+- `npm install` isn't needed: `node test/clock/clock-test.js` (64 checks), `node test/clock/reo-forecast-test.js` (20 checks) and `node test/clock/preview.js` (try it at localhost:8099). Needs Node 22.5 or newer.
 - Test staff are added only to a database whose name ends in `-test`: 24 people, 4 a team. Names come from the Reo Planner's staff list in that database, dealt out across the teams, topped up with made-up "Demo" names if it's short. **Never write real names in this repo.** PIN 1111, or 2222 for the one supervisor in each team.
 - The stand-in isn't Azure SQL. **The first run on `reo-demo-test` is still to be checked**, and so is a real iPhone and Android camera.
 

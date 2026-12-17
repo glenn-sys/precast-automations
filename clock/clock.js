@@ -159,6 +159,8 @@ function addEntry(q, shiftId, personId, t, at) {
 async function openShift(personId) { return (await query("SELECT * FROM shifts WHERE person_id = @p AND status = 'open'", { p: personId }))[0] || null; }
 const forgot = function (s) { return now() - new Date(s.started_at) > FORGOT_HOURS * 3600000; };
 
+const waitingForFinish = function (x) { return x.status === 'needs_finish' || (x.status === 'open' && forgot({ started_at: x.shift_at })); };
+
 function clockIn(person, d) {
   return oneAtATime(person.id, async function () {
     const photo = checkPhoto(d.photo);
@@ -335,4 +337,4 @@ async function getPhoto(person, id) {
   return r && (person.role === 'supervisor' || r.person_id === person.id) ? r.data : null;
 }
 
-module.exports = { WORK_TYPES, TEAMS, Refused, clockNow, forgetBoard, getNames, getMe, findWork, clockIn, switchTask, clockOut, myWeek, getCrew, setFinish, hoursByJob, getPhoto };
+module.exports = { now, getBoard, waitingForFinish, WORK_TYPES, TEAMS, Refused, clockNow, forgetBoard, getNames, getMe, findWork, clockIn, switchTask, clockOut, myWeek, getCrew, setFinish, hoursByJob, getPhoto };

@@ -98,12 +98,18 @@ h2{font-size:17px;font-weight:500}
 .btn{background:var(--navy);color:#fff;border-radius:8px;min-height:46px;padding:0 20px;font-weight:500}
 .missing,.person summary span.missing{color:var(--warn)}
 .empty{padding:4px 18px 18px;color:var(--mute)}
+.over{color:var(--stop)}
+.sum{font-size:18px;margin-top:-12px}.sum strong{font-weight:500}
+.fc{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(120px,1fr) 110px;gap:8px 24px;align-items:center;border-top:1px solid var(--line);padding:14px 18px}
+.fc strong{font-weight:500}.fc span{display:block;font-size:14px;color:var(--mute)}.fc .why{color:var(--go)}.fc .missing{color:var(--warn)}
+.fc .diff{text-align:right;font-variant-numeric:tabular-nums}.fc .use{font-variant-numeric:tabular-nums}
+.meter{height:10px;border-radius:5px;background:#E3E6EA;margin-top:6px;overflow:hidden}.meter i{display:block;height:100%;background:var(--navy)}.meter.is-over i{background:var(--stop)}
 table{width:100%;border-collapse:collapse}
 th,td{text-align:left;padding:11px 18px;border-top:1px solid var(--line);font-weight:400}
 th{font-size:14px;color:var(--mute)}
 td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 tr.job td{background:#F7F8F9;font-weight:500}
-@media(max-width:640px){
+@media(max-width:640px){.tabs button{padding:12px 9px}.fc{grid-template-columns:1fr auto}.fc>div:first-child{grid-column:1/3}
 .person summary{grid-template-columns:48px 1fr auto}.person .face{width:48px;height:56px}.person .what{grid-column:2/4;grid-row:2;margin-top:-8px}.person .hrs{grid-column:3;grid-row:1}
 .more{padding-left:0}th,td{padding:11px 10px}th:first-child,td:first-child{padding-left:16px}h1{font-size:23px}}
 @media(prefers-reduced-motion:no-preference){.bar .live{animation:pulse 2.4s ease-in-out infinite}@keyframes pulse{50%{opacity:.72}}}

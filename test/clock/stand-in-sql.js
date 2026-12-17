@@ -12,7 +12,7 @@ db.exec('CREATE TABLE app_settings (name TEXT PRIMARY KEY, value TEXT);' +
   'CREATE TABLE production_items (id INTEGER PRIMARY KEY, cast_date TEXT, bed_row INT, job_number TEXT, ref TEXT, cb_hrs REAL, fix_hrs REAL, chip_hrs REAL, pro_hrs REAL, fin_hrs REAL, yard_hrs REAL, removed INT DEFAULT 0);' +
   'CREATE TABLE reo_crew_members (id INTEGER PRIMARY KEY, name TEXT);' +
   'CREATE TABLE reo_teams (id INTEGER PRIMARY KEY, name TEXT);' +
-  'CREATE TABLE reo_plan_entries (id INTEGER PRIMARY KEY, work_date TEXT, team_id INT, ref TEXT);');
+  'CREATE TABLE reo_plan_entries (id INTEGER PRIMARY KEY, work_date TEXT, team_id INT, ref TEXT, budget_hours REAL, extra_hours REAL, extra_status TEXT, rework_hours REAL);');
 
 function toSqlite(q) {
   let s = q.replace(/INT IDENTITY\(1,1\) PRIMARY KEY/g, 'INTEGER PRIMARY KEY').replace(/VARBINARY\(MAX\)/g, 'BLOB').replace(/NVARCHAR\(\w+\)/g, 'TEXT');
@@ -74,6 +74,6 @@ function seed(panels, plan, crew) {
     db.prepare('INSERT INTO production_items (cast_date, bed_row, job_number, ref, cb_hrs, fix_hrs, chip_hrs, pro_hrs, fin_hrs, yard_hrs) VALUES (?,?,?,?,?,?,?,?,?,?)')
       .run(x.cast, i + 4, x.job, x.ref, x.cb || 0, x.fix || 0, x.chip || 0, x.pro || 0, x.fin || 0, x.yard || 0);
   });
-  (plan || []).forEach(function (e) { db.prepare('INSERT INTO reo_plan_entries (work_date, team_id, ref) VALUES (?,?,?)').run(e.day, e.team, e.ref); });
+  (plan || []).forEach(function (e) { db.prepare('INSERT INTO reo_plan_entries (work_date, team_id, ref, budget_hours, extra_hours, extra_status, rework_hours) VALUES (?,?,?,?,?,?,?)').run(e.day, e.team, e.ref, e.hrs === undefined ? null : e.hrs, e.extra || null, e.status || null, e.rework || null); });
 }
 module.exports = { db, seed, failOn: null };
