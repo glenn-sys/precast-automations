@@ -235,11 +235,20 @@ async function getTeams() {
 }
 
 // Weeks with entries, plus the week after the latest so a new week can be planned.
+// The last week that can be planned: the week of Monday 27 December 2027 (Glenn, 18 Dec 2026). Move it on when the year runs out.
+const LAST_WEEK = '2027-12-27';
+
+// Every week from the first one with entries to LAST_WEEK, so any week can be picked and planned.
+// latest = the latest week with entries, which is where the app opens (Glenn, 17 Dec: leave that as it is).
 async function getPlannerWeeks() {
   const pool = await getPool();
   const r = await pool.request().query('SELECT DISTINCT week_monday FROM reo_plan_entries ORDER BY week_monday');
-  const weeks = r.recordset.map(function (x) { return isoDate(x.week_monday); });
-  if (weeks.length > 0) weeks.push(addDays(weeks[weeks.length - 1], 7));
+  const used = r.recordset.map(function (x) { return isoDate(x.week_monday); });
+  const weeks = [];
+  for (let w = used.length ? used[0] : LAST_WEEK; w <= LAST_WEEK || weeks.length === 0; w = addDays(w, 7)) weeks.push(w);
+  used.forEach(function (w) { if (weeks.indexOf(w) < 0) weeks.push(w); }); // an entry dated past LAST_WEEK still shows
+  weeks.sort();
+  weeks.latest = used.length ? used[used.length - 1] : weeks[0];
   return weeks;
 }
 
@@ -507,7 +516,7 @@ async function decideExtra(id, decision, hours, note, cred) {
 
 async function getPlan(week) {
   const weeks = await getPlannerWeeks();
-  if (!isMonday(week)) week = weeks.length > 1 ? weeks[weeks.length - 2] : (weeks[0] || '');
+  if (!isMonday(week)) week = weeks.latest || '';
   if (weeks.indexOf(week) < 0) { weeks.push(week); weeks.sort(); }
   const teams = await getTeams();
   const entries = week ? await getPlannerWeek(week) : [];

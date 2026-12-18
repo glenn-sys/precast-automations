@@ -42,6 +42,7 @@ Last updated: 17 Dec 2026, 1:15pm. **Wrapped up for now (Glenn).** Nothing is ha
 - **Bars show each person's hours, like the workbook** (Paul, 16 Dec): a 17 hr panel on a team of 2 reads "8.5 hrs", with "17 total" under it. **Always divided by 2, whoever is on the team** (Glenn, 16 Dec), the same as the workbook. `SPLIT` in `board-view.js`. (On 15 Dec Paul had talked about using the real head count; this replaces it.)
 - Rework isn't split: it's total hours, not budgeted per person (Glenn, 16 Dec). `whole` in `LANES`.
 - Carry-over doesn't know about public holidays.
+- **Weeks can be planned up to the week of 27 Dec 2027** (Glenn, 18 Dec 2026): `LAST_WEEK` in `server.js`. Move it on when the year runs out. The app still opens on the latest week with entries.
 - Changes save one at a time, so a double click can't add a panel twice. Every change goes to `audit_log`.
 
 ## Files (`app/`)
@@ -58,6 +59,7 @@ Last updated: 17 Dec 2026, 1:15pm. **Wrapped up for now (Glenn).** Nothing is ha
   - `node test/rework-log.js` (18 checks)
   - `node test/follow-workbook.js` (15 checks)
   - `node test/workbook-off.js` (3 checks)
+  - `node test/weeks-ahead.js` (6 checks)
 - `test/stand-in-db.js` fakes the database in memory, so nothing touches Azure. An unknown query throws: add it there when the code gains a new one.
 - Build on `reo-planner-build`. **Ask Glenn before every push to `main`:** a push that changes `app/` updates the live app (about 1.5 minutes, then 1 to 2 more to restart).
 - Then check it in Glenn's Chrome (Claude's workspace can't reach the app). Use next week, the name "Glenn test", and remove the test entries after.
